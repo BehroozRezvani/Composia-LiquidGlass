@@ -26,6 +26,11 @@ struct Spring {
     bool step(Clock::time_point now, bool animate, float rate = 22);
 };
 
+struct Track {
+    glass::Layer base, thumb;
+    Spring press;
+};
+
 struct Tile {
     glass::Layer layer;
     glass::Lens shape{};
@@ -42,6 +47,7 @@ public:
     float destination() const { return scroll_.target; }
     bool moving() const { return timer_.running(); }
     bool still{}; // Also used for deterministic offscreen rendering.
+    std::shared_ptr<ui::Slider> brightness;
     std::shared_ptr<ui::Button> previous, next, resetButton;
 
 private:
@@ -55,6 +61,7 @@ private:
     void focus(ScopedSurfaceDraw&, Size, ui::State);
     std::shared_ptr<ui::Button> button(std::wstring, std::function<void()>, wchar_t icon);
     void traffic(unsigned, std::wstring, unsigned command);
+    void track(ScopedSurfaceDraw&, const ui::Control&, ui::State, Track&, float position);
     void toolbar(ScopedSurfaceDraw&, Size);
 
     Application& app_;
@@ -69,6 +76,8 @@ private:
     Clock::time_point now_{};
     Spring scroll_;
     Tile bar_;
+    Track exposure_;
+    Connection brightnessChanged_;
     std::shared_ptr<Panel> dock_;
     Rect damage_{};
     Timer timer_;

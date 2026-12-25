@@ -36,7 +36,7 @@ target_compile_options(glass PRIVATE /W4 /utf-8)
 
 option(GLASS_GALLERY "Build the Vista prototype" ${PROJECT_IS_TOP_LEVEL})
 if(GLASS_GALLERY)
-    add_library(landscapes STATIC gallery/Stage.cpp gallery/Landscape.cpp)
+    add_library(landscapes STATIC gallery/Stage.cpp gallery/Landscape.cpp gallery/Track.cpp)
     target_link_libraries(landscapes PUBLIC glass)
     target_include_directories(landscapes PUBLIC gallery)
     target_compile_options(landscapes PRIVATE /W4)

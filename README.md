@@ -25,7 +25,8 @@ exercise software rendering or `--opaque` to turn off transparency.
 ## Controls
 
 Scroll with the mouse wheel or step between scenes with the arrows or Page Up
-and Page Down. The round arrow resets the view. Tab moves between controls.
+and Page Down. Drag the sun slider to adjust brightness. The round arrow resets
+the view. Tab moves between controls.
 
 ## Rendering
 

@@ -9,7 +9,7 @@ namespace {
 using Color = D2D1::ColorF;
 using Box = D2D1_RECT_F;
 using Ink = ID2D1Brush*;
-constexpr float barWidth = 218;
+constexpr float barWidth = 356;
 constexpr float barHeight = 74;
 
 void place(Element& control, float x, float y, float width, float height) {
@@ -94,6 +94,34 @@ Stage::Stage(Application& app, bool opaque)
     previous = button(L"Previous landscape", [this] { navigate(-1); }, 0xE76B);
     next = button(L"Next landscape", [this] { navigate(1); }, 0xE76C);
     dock_->add(previous);
+    brightness = std::make_shared<ui::Slider>(L"Brightness", 0, 100, 65);
+    brightness->set_tooltip(L"Brightness");
+    // The slider maps its entire width to values. Paint the thumb in a
+    // padded parent so it can extend beyond either end of the hit region.
+    auto lane = std::make_shared<Panel>(
+        [this, last = ui::State{}](ScopedSurfaceDraw& draw, Size) mutable {
+            const auto state = brightness->state();
+            if (state.focusVisible != last.focusVisible || state.pressed != last.pressed ||
+                state.hovered != last.hovered) {
+                // Slider damage covers the hit region. The focus ring and thumb
+                // also reach into the lane's two end caps.
+                const auto laneBounds = brightness->parent()->viewport_bounds();
+                const auto update = draw.update_bounds();
+                if (update.left > laneBounds.x || update.right < laneBounds.x + laneBounds.width) {
+                    request(laneBounds);
+                }
+                last = state;
+            }
+            track(draw, *brightness, state, exposure_, float(brightness->value() / 100));
+        },
+        ElementLayout{.padding = {22, 0, 22, 0}});
+    lane->add(brightness);
+    brightnessChanged_ = brightness->on_change([this](double) {
+        dirty_ = true;
+        invalidate();
+    });
+    dock_->add(lane);
+    place(*lane, 104, 12, 183, 50);
     dock_->add(next);
     place(*previous, 12, 12, 50, 50);
     place(*next, barWidth - 62, 12, 50, 50);
@@ -164,6 +192,7 @@ void Stage::navigate(float pages) {
 }
 
 void Stage::reset() {
+    brightness->set_value(65);
     navigate(-scroll_.target);
 }
 
@@ -233,6 +262,12 @@ void Stage::backdrop(Size size, float scale) {
                 const float fit = std::max(w / 1440, h / 960);
                 dc.DrawBitmap(prints_[page].bitmap(), {w / 2 - 720 * fit, top + h / 2 - 480 * fit,
                                                        w / 2 + 720 * fit, top + h / 2 + 480 * fit});
+                const float delta = static_cast<float>(brightness->value()) - 65;
+                if (delta != 0) {
+                    ink->SetColor(delta < 0 ? Color(0x060a20, -delta * .011f) : Color(0xfff6eb, delta * .009f));
+                    dc.FillRectangle({0, top, w, top + h}, ink.get());
+                    ink->SetColor(Color(0xffffff));
+                }
             }
             constexpr const wchar_t* places[]{L"Moraine Lake", L"Lake Bled", L"Loch Lomond"};
             constexpr const wchar_t* countries[]{L"C A N A D A", L"S L O V E N I A", L"S C O T L A N D"};
@@ -335,7 +370,7 @@ std::shared_ptr<ui::Button> Stage::button(std::wstring name, std::function<void(
         const auto& a = app_.appearance();
         unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;
         if (standalone) {
-            plate(draw, *tile, {w, h}, h / 2, spring.value);
+            plate(draw, *tile, {w, h}, h / 2, spring.value, .32f);
             if (!solid_) {
                 color = 0x182038;
             }
@@ -358,13 +393,11 @@ void Stage::toolbar(ScopedSurfaceDraw& draw, Size size) {
     plate(draw, bar_, size, size.height / 2);
     auto* dc = draw.context().get();
     const auto& a = app_.appearance();
-    const auto page = indexOf(static_cast<int>(std::round(scroll_.value)));
-    for (unsigned i = 0; i < 3; ++i) {
-        const float r = page == i ? 4.f : 2.8f;
-        dc->FillEllipse({{size.width / 2 + (float(i) - 1) * 16, size.height / 2}, r, r},
-                        draw.solid_brush(a.highContrast ? a.colors.buttonText : 0xffffff,
-                                         page == i || a.highContrast ? 1 : .45f));
+    const unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;
+    for (float x : {68.f, barWidth - 68}) {
+        dc->FillRectangle({x, 24, x + 1, 50}, draw.solid_brush(color, a.highContrast ? 1.f : .34f));
     }
+    symbol(draw, 0xE706, {94, 37}, 20, draw.solid_brush(color));
 }
 
 Viewer::Viewer(Application& app, const std::shared_ptr<Stage>& stage)

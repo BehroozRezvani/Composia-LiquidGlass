@@ -2,6 +2,7 @@
 #include <composia/ElementAccessibility.hpp>
 #include <wincodec.h>
 #include <iostream>
+#include <cmath>
 
 using namespace vista;
 
@@ -80,6 +81,18 @@ void gallery(Application& app, bool preview) {
     render(app, tree, 1000, 680, 96, preview ? L"Second.png" : nullptr);
     stage->previous->accessibility()->invoke();
     check(stage->destination() == 0, "Automation button");
+    const auto b = stage->brightness->viewport_bounds();
+    using Kind = PointerEvent::Kind;
+    using Button = PointerEvent::Button;
+    const float center = b.x + b.width * .65f;
+    check(tree.pointer({Kind::down, {center, b.y + 20}, Button::left}), "Slider press");
+    check(std::abs(stage->brightness->value() - 65) < .01, "Thumb and pointer coordinates differ");
+    tree.pointer({Kind::move, {b.x + b.width + 35, b.y + 20}});
+    check(stage->brightness->value() == 100, "Slider lost capture");
+    tree.pointer({Kind::up, {b.x + b.width + 35, b.y + 20}, Button::left});
+    check(tree.key({VK_HOME, true}) && stage->brightness->value() == 0, "Slider Home");
+    stage->resetButton->accessibility()->invoke();
+    check(stage->brightness->value() == 65, "Brightness reset");
     app.graphics().recreate();
     render(app, tree, 960, 880, 192);
     check(!stage->moving(), "Reduced motion scheduled a frame");
