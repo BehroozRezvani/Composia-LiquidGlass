@@ -29,12 +29,14 @@ struct Spring {
 struct Track {
     glass::Layer base, thumb;
     Spring press;
+    std::uint64_t revision{};
+    float position{}, pressure{};
 };
 
 struct Tile {
     glass::Layer layer;
     glass::Lens shape{};
-    std::uint64_t serial{};
+    std::uint64_t serial{}, revision{};
 };
 
 class Stage final : public Element {

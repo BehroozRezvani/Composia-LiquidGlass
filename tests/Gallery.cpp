@@ -77,6 +77,26 @@ void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const
     }
 }
 
+void clippedFeedback(Application& app, ElementTree& tree, Stage& stage) {
+    using namespace winrt::Windows::Graphics::DirectX;
+    auto& graphics = app.graphics();
+    const auto surface = graphics.composition_device().CreateDrawingSurface(
+        {480, 440}, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+    tree.pointer_leave();
+    {
+        ScopedSurfaceDraw draw{surface, graphics, 96};
+        tree.paint(draw);
+        draw.finish();
+    }
+    const auto b = stage.brightness->viewport_bounds();
+    tree.pointer({PointerEvent::Kind::move, {b.x + 20, b.y + 20}});
+    const RECT inside{LONG(b.x), LONG(b.y), LONG(b.x + b.width), LONG(b.y + b.height)};
+    ScopedSurfaceDraw draw{surface, graphics, 96, inside};
+    tree.paint(draw);
+    draw.finish();
+    check(stage.moving(), "A clipped slider update did not request both end caps");
+}
+
 void gallery(Application& app, bool preview) {
     auto stage = std::make_shared<Stage>(app, false);
     stage->still = true;
@@ -85,6 +105,10 @@ void gallery(Application& app, bool preview) {
     check(tree.pointer({.kind = PointerEvent::Kind::wheel, .position = {200, 200}, .wheelDelta = -1}), "Wheel");
     check(stage->destination() > 0, "No scroll");
     render(app, tree, 1000, 680, 96, preview ? L"Scroll.png" : nullptr);
+    if (preview) {
+        stage->navigate(-.31f);
+        render(app, tree, 1000, 680, 96, L"Refraction.png");
+    }
     stage->reset();
     check(tree.focus(stage->next.get()) && tree.key({VK_RETURN, true}), "Keyboard button");
     check(stage->destination() == 1, "Next");
@@ -121,6 +145,7 @@ void gallery(Application& app, bool preview) {
     app.graphics().recreate();
     render(app, tree, 960, 880, 192, preview ? L"Dpi.png" : nullptr, true);
     check(!stage->moving(), "Reduced motion scheduled a frame");
+    clippedFeedback(app, tree, *stage);
     Spring spring{};
     const auto now = Clock::now();
     spring.step(now, true);
@@ -136,6 +161,12 @@ void gallery(Application& app, bool preview) {
 int main(int argc, char** argv) try {
     const auto command = argc > 1 ? std::string_view{argv[1]} : std::string_view{};
     Application app{command == "--warp"};
+    auto device = app.graphics().d3d_device().query<IDXGIDevice>();
+    wil::com_ptr<IDXGIAdapter> adapter;
+    THROW_IF_FAILED(device->GetAdapter(adapter.put()));
+    DXGI_ADAPTER_DESC desc{};
+    THROW_IF_FAILED(adapter->GetDesc(&desc));
+    std::wcout << desc.Description << L'\n';
     gallery(app, command == "--preview");
     {
         auto stage = std::make_shared<Stage>(app, true);

@@ -32,21 +32,27 @@ void Stage::track(ScopedSurfaceDraw& draw, const ui::Control& control, ui::State
     } else {
         // Draw the track over the already refracted toolbar. It is itself the
         // backdrop for the thumb, so the ink moves through the bevel.
-        glass_.paint(track.base, {w, h}, scale_, [&](ID2D1DeviceContext& base) {
-            base.DrawBitmap(bar_.layer.bitmap(), {0, 0, w, h}, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                            D2D1::RectF(b.x, b.y, b.x + w, b.y + h));
-            wil::com_ptr<ID2D1SolidColorBrush> ink;
-            THROW_IF_FAILED(base.CreateSolidColorBrush(D2D1::ColorF(0x080f29, .46f), ink.put()));
-            base.FillRoundedRectangle(channel, ink.get());
-            ink->SetColor(toggle ? D2D1::ColorF(0x30d158, position) : D2D1::ColorF(0xf7fbff));
-            base.FillRoundedRectangle(filled, ink.get());
-        });
+        const Rect rect{x - 22, y - 20, 44, 40};
+        if (track.revision != bar_.revision || position != track.position || press != track.pressure) {
+            glass_.paint(track.base, {w, h}, scale_, [&](ID2D1DeviceContext& base) {
+                base.DrawBitmap(bar_.layer.bitmap(), {0, 0, w, h}, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                D2D1::RectF(b.x, b.y, b.x + w, b.y + h));
+                wil::com_ptr<ID2D1SolidColorBrush> ink;
+                THROW_IF_FAILED(base.CreateSolidColorBrush(D2D1::ColorF(0x080f29, .46f), ink.put()));
+                base.FillRoundedRectangle(channel, ink.get());
+                ink->SetColor(toggle ? D2D1::ColorF(0x30d158, position) : D2D1::ColorF(0xf7fbff));
+                base.FillRoundedRectangle(filled, ink.get());
+            });
+            const float stretch = toggle ? std::sin(position * 3.14159265f) : 0;
+            const float rx = (toggle ? 13.f : 16.f) + 2 * press + 5 * stretch;
+            const float ry = toggle ? 13 + press - 1.8f * stretch : 11 + 3 * press;
+            glass_.refract(track.thumb, track.base,
+                           {rect, ry, 20 - ry, 1.15f, .32f, -.5f, -1, press, toggle ? .46f : .19f, rx - ry - 2});
+            track.revision = bar_.revision;
+            track.position = position;
+            track.pressure = press;
+        }
         dc->DrawBitmap(track.base.bitmap(), {0, 0, w, h});
-        const float stretch = toggle ? std::sin(position * 3.14159265f) : 0;
-        const float rx = (toggle ? 13.f : 16.f) + 2 * press + 5 * stretch;
-        const float ry = toggle ? 13 + press - 1.8f * stretch : 11 + 3 * press;
-        const Rect rect{x - rx - 4, y - ry - 4, 2 * rx + 8, 2 * ry + 8};
-        glass_.refract(track.thumb, track.base, {rect, ry, 4, 1.15f, .32f, -.5f, -1, press, toggle ? .51f : .23f});
         dc->DrawBitmap(track.thumb.bitmap(), {rect.x, rect.y, rect.x + rect.width, rect.y + rect.height});
     }
     focus(draw, {w, h}, state);

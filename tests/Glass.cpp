@@ -54,6 +54,14 @@ void optics(GraphicsDevice& graphics) {
         spec.lightY = 0;
         glass.refract(lens, image, spec);
         check(sample(10, 40).g > flat.g + 8, "Highlight did not follow the light");
+        spec.widening = 3;
+        glass.refract(lens, image, spec);
+        check(lens.bitmap() == before && sample(4,40).a == 255, "Deformation resized the tile or lost its edge");
+        spec.widening = 0;
+        spec.tint = -.62f;
+        glass.paint(image, {200,96}, scale, [](auto& dc) { dc.Clear(D2D1::ColorF(0xffffff)); });
+        glass.refract(lens, image, spec);
+        check(sample(70,40).r < 135, "Toolbar lost contrast over a white background");
         if (!recreated) {
             graphics.recreate();
             recreated = true;

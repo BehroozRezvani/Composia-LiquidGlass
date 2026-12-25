@@ -168,7 +168,7 @@ void Stage::makeFilter() {
             if (press.to(s.pressed || open ? .84f : s.hovered ? .28f : 0, now_, animate_)) {
                 request(c.viewport_bounds());
             }
-            plate(draw, trigger_, {w, h}, h / 2, press.value, .18f);
+            plate(draw, trigger_, {w, h}, h / 2, press.value, .38f);
             const unsigned color = a.highContrast ? a.colors.buttonText : solid_ ? 0xffffff : 0x161c30;
             auto* ink = draw.solid_brush(color);
             auto* dc = draw.context().get();
@@ -463,6 +463,7 @@ void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, 
         glass_.refract(tile.layer, scene_, spec);
         tile.serial = serial_;
         tile.shape = spec;
+        ++tile.revision;
     }
     dc->DrawBitmap(tile.layer.bitmap());
 }
@@ -515,7 +516,7 @@ std::shared_ptr<ui::Button> Stage::button(std::wstring name, std::function<void(
 }
 
 void Stage::toolbar(ScopedSurfaceDraw& draw, Size size) {
-    plate(draw, bar_, size, size.height / 2);
+    plate(draw, bar_, size, size.height / 2, 0, -.64f);
     auto* dc = draw.context().get();
     const auto& a = app_.appearance();
     const unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;

@@ -11,6 +11,8 @@ struct Lens {
     composia::layout::Rect bounds;
     float radius{}, inset{6}, depth{1}, blur{1};
     float lightX{-.5f}, lightY{-.8f}, pressure{}, tint{};
+    // Widen the optical shape inside its tile, keeping the allocation stable.
+    float widening{};
     bool operator==(const Lens&) const = default;
 };
 

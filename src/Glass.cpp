@@ -9,7 +9,7 @@ using namespace composia;
 namespace {
 struct Constants {
     Lens lens;
-    float dx, dy, scale, padding;
+    float dx, dy, scale;
 };
 static_assert(sizeof(Constants) == 64);
 
@@ -78,7 +78,7 @@ void Renderer::refract(Layer& output, const Layer& source, Lens lens) {
     const auto size = source.bitmap_->GetSize();
     const float scale = dpi / 96;
     prepare(output, {lens.bounds.width, lens.bounds.height}, scale);
-    const Constants data{lens, 1 / size.width, 1 / size.height, scale, 0};
+    const Constants data{lens, 1 / size.width, 1 / size.height, scale};
     const auto pixels = output.bitmap_->GetPixelSize();
     const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(pixels.width), static_cast<float>(pixels.height), 0, 1};
 
