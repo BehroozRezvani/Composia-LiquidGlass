@@ -9,7 +9,7 @@ namespace {
 using Color = D2D1::ColorF;
 using Box = D2D1_RECT_F;
 using Ink = ID2D1Brush*;
-constexpr float barWidth = 356;
+constexpr float barWidth = 460;
 constexpr float barHeight = 74;
 
 void place(Element& control, float x, float y, float width, float height) {
@@ -122,6 +122,18 @@ Stage::Stage(Application& app, bool opaque)
     });
     dock_->add(lane);
     place(*lane, 104, 12, 183, 50);
+    night = std::make_shared<ui::Toggle>(L"Night mode");
+    night->set_tooltip(L"Night mode");
+    night->set_renderer([this](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State state, const auto&) {
+        track(draw, c, state, nightTrack_, std::clamp(dusk_.value, 0.f, 1.f));
+    });
+    nightChanged_ = night->on_change([this](bool checked) {
+        dusk_.last = Clock::now();
+        dusk_.target = checked ? 1.f : 0.f;
+        invalidate();
+    });
+    dock_->add(night);
+    place(*night, 316, 12, 66, 50);
     dock_->add(next);
     place(*previous, 12, 12, 50, 50);
     place(*next, barWidth - 62, 12, 50, 50);
@@ -192,6 +204,7 @@ void Stage::navigate(float pages) {
 }
 
 void Stage::reset() {
+    night->set_checked(false);
     brightness->set_value(65);
     navigate(-scroll_.target);
 }
@@ -262,6 +275,21 @@ void Stage::backdrop(Size size, float scale) {
                 const float fit = std::max(w / 1440, h / 960);
                 dc.DrawBitmap(prints_[page].bitmap(), {w / 2 - 720 * fit, top + h / 2 - 480 * fit,
                                                        w / 2 + 720 * fit, top + h / 2 + 480 * fit});
+                const float twilight = std::clamp(dusk_.value, 0.f, 1.f);
+                if (twilight > 0) {
+                    ink->SetColor(Color(0x060e3f, .73f * twilight));
+                    dc.FillRectangle({0, top, w, top + h}, ink.get());
+                    ink->SetColor(Color(0xe7f1ff, .74f * twilight));
+                    for (int star = 1; star <= 144; ++star) {
+                        const float radius = .5f + .14f * (star % 6);
+                        dc.FillEllipse(
+                            {{w * ((star * 1531) % 2197) / 2197, top + h * ((star * star * 731) % 1471) / 5200},
+                             radius,
+                             radius},
+                            ink.get());
+                    }
+                    ink->SetColor(Color(0xffffff));
+                }
                 const float delta = static_cast<float>(brightness->value()) - 65;
                 if (delta != 0) {
                     ink->SetColor(delta < 0 ? Color(0x060a20, -delta * .011f) : Color(0xfff6eb, delta * .009f));
@@ -311,6 +339,11 @@ void Stage::paint(ScopedSurfaceDraw& draw) {
             scroll_.value = scroll_.target = std::fmod(scroll_.target, 3.f);
         }
         dirty_ |= old != scroll_.value;
+        const float nightBefore = dusk_.value;
+        if (dusk_.step(now_, animate_, 17)) {
+            request({0, 0, b.width, b.height});
+        }
+        dirty_ |= nightBefore != dusk_.value;
     }
     backdrop({b.width, b.height}, dpi / 96);
     dc->DrawBitmap(scene_.bitmap());
@@ -397,6 +430,7 @@ void Stage::toolbar(ScopedSurfaceDraw& draw, Size size) {
     for (float x : {68.f, barWidth - 68}) {
         dc->FillRectangle({x, 24, x + 1, 50}, draw.solid_brush(color, a.highContrast ? 1.f : .34f));
     }
+    symbol(draw, 0xE708, {301, 37}, 18, draw.solid_brush(color));
     symbol(draw, 0xE706, {94, 37}, 20, draw.solid_brush(color));
 }
 

@@ -91,7 +91,13 @@ void gallery(Application& app, bool preview) {
     check(stage->brightness->value() == 100, "Slider lost capture");
     tree.pointer({Kind::up, {b.x + b.width + 35, b.y + 20}, Button::left});
     check(tree.key({VK_HOME, true}) && stage->brightness->value() == 0, "Slider Home");
+    check(tree.focus(stage->night.get()) && tree.key({VK_SPACE, true}) && tree.key({VK_SPACE, false}),
+          "Toggle keys");
+    check(stage->night->checked(), "Night mode");
+    stage->brightness->set_value(75);
+    render(app, tree, 1000, 680, 96, preview ? L"Night.png" : nullptr);
     stage->resetButton->accessibility()->invoke();
+    check(!stage->night->checked(), "Night reset");
     check(stage->brightness->value() == 65, "Brightness reset");
     app.graphics().recreate();
     render(app, tree, 960, 880, 192);

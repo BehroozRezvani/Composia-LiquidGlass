@@ -47,6 +47,7 @@ public:
     float destination() const { return scroll_.target; }
     bool moving() const { return timer_.running(); }
     bool still{}; // Also used for deterministic offscreen rendering.
+    std::shared_ptr<ui::Toggle> night;
     std::shared_ptr<ui::Slider> brightness;
     std::shared_ptr<ui::Button> previous, next, resetButton;
 
@@ -76,7 +77,9 @@ private:
     Clock::time_point now_{};
     Spring scroll_;
     Tile bar_;
-    Track exposure_;
+    Track nightTrack_, exposure_;
+    Spring dusk_;
+    Connection nightChanged_;
     Connection brightnessChanged_;
     std::shared_ptr<Panel> dock_;
     Rect damage_{};

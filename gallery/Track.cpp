@@ -13,15 +13,20 @@ void Stage::track(ScopedSurfaceDraw& draw, const ui::Control& control, ui::State
     }
     const float press = std::clamp(track.press.value, 0.f, 1.f);
     const auto& a = app_.appearance();
+    const bool toggle = &control == night.get();
     const float x = std::lerp(22.f, w - 22.f, position);
-    const D2D1_ROUNDED_RECT channel{{20, y - 3, w - 20, y + 3}, 3, 3};
-    const D2D1_ROUNDED_RECT filled{{20, y - 3, std::max(20.f, x), y + 3}, 3, 3};
+    const D2D1_ROUNDED_RECT channel = toggle ? D2D1_ROUNDED_RECT{{6, y - 15, w - 6, y + 15}, 15, 15}
+                                             : D2D1_ROUNDED_RECT{{20, y - 3, w - 20, y + 3}, 3, 3};
+    const D2D1_ROUNDED_RECT filled =
+        toggle ? channel : D2D1_ROUNDED_RECT{{20, y - 3, std::max(20.f, x), y + 3}, 3, 3};
     auto* dc = draw.context().get();
     if (solid_) {
         const unsigned active = a.highContrast ? a.colors.highlight : 0x489dff;
         const unsigned face = a.highContrast ? a.colors.buttonText : 0xffffff;
         dc->FillRoundedRectangle(channel, draw.solid_brush(a.highContrast ? face : 0x757684));
-        dc->FillRoundedRectangle(filled, draw.solid_brush(active));
+        if (!toggle || night->checked()) {
+            dc->FillRoundedRectangle(filled, draw.solid_brush(active));
+        }
         dc->FillEllipse({{x, y}, 13, 13}, draw.solid_brush(face));
         dc->DrawEllipse({{x, y}, 13, 13}, draw.solid_brush(active), 2);
     } else {
@@ -33,13 +38,15 @@ void Stage::track(ScopedSurfaceDraw& draw, const ui::Control& control, ui::State
             wil::com_ptr<ID2D1SolidColorBrush> ink;
             THROW_IF_FAILED(base.CreateSolidColorBrush(D2D1::ColorF(0x080f29, .46f), ink.put()));
             base.FillRoundedRectangle(channel, ink.get());
-            ink->SetColor(D2D1::ColorF(0xf7fbff));
+            ink->SetColor(toggle ? D2D1::ColorF(0x30d158, position) : D2D1::ColorF(0xf7fbff));
             base.FillRoundedRectangle(filled, ink.get());
         });
         dc->DrawBitmap(track.base.bitmap(), {0, 0, w, h});
-        const float rx = 16 + 2 * press, ry = 11 + 3 * press;
+        const float stretch = toggle ? std::sin(position * 3.14159265f) : 0;
+        const float rx = (toggle ? 13.f : 16.f) + 2 * press + 5 * stretch;
+        const float ry = toggle ? 13 + press - 1.8f * stretch : 11 + 3 * press;
         const Rect rect{x - rx - 4, y - ry - 4, 2 * rx + 8, 2 * ry + 8};
-        glass_.refract(track.thumb, track.base, {rect, ry, 4, 1.15f, .32f, -.5f, -1, press, .23f});
+        glass_.refract(track.thumb, track.base, {rect, ry, 4, 1.15f, .32f, -.5f, -1, press, toggle ? .51f : .23f});
         dc->DrawBitmap(track.thumb.bitmap(), {rect.x, rect.y, rect.x + rect.width, rect.y + rect.height});
     }
     focus(draw, {w, h}, state);
