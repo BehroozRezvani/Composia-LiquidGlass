@@ -82,6 +82,7 @@ Stage::Stage(Application& app, bool opaque)
           const auto region = std::exchange(damage_, Rect{});
           invalidate(region);
       }) {
+    makeFilter();
     settings();
     changed_ = app.on_appearance_changed([this](const Appearance&) { settings(); });
     observe_layout();
@@ -143,9 +144,98 @@ Stage::Stage(Application& app, bool opaque)
 }
 
 void Stage::settings() {
+    arrangeFilter();
     solid_ = opaque_ || app_.appearance().highContrast || !effects();
     dirty_ = true;
     invalidate();
+}
+
+void Stage::makeFilter() {
+    filter = std::make_shared<ui::Dropdown>(L"Color filter",
+                                            ui::Items::strings({L"Original", L"Amber", L"Glacial", L"Noir"}));
+    filter->set_selected(0);
+    filter->set_cursor(Cursor::hand);
+    filter->set_tooltip(L"Color filter");
+    filterChanged_ = filter->on_selection([this](ui::List::Index) {
+        dirty_ = true;
+        invalidate();
+    });
+    filter->set_renderer(
+        [this, press = Spring{}](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State s, const auto&) mutable {
+            const auto [x, y, w, h] = c.bounds();
+            const auto& a = app_.appearance();
+            const bool open = filter->expanded();
+            if (press.to(s.pressed || open ? .84f : s.hovered ? .28f : 0, now_, animate_)) {
+                request(c.viewport_bounds());
+            }
+            plate(draw, trigger_, {w, h}, h / 2, press.value, .18f);
+            const unsigned color = a.highContrast ? a.colors.buttonText : solid_ ? 0xffffff : 0x161c30;
+            auto* ink = draw.solid_brush(color);
+            auto* dc = draw.context().get();
+            for (auto offset : {Point{0, -4}, Point{-4, 3}, Point{4, 3}}) {
+                dc->DrawEllipse({{31 + offset.x, h / 2 + offset.y}, 5.5f, 5.5f}, ink, 1.45f);
+            }
+            label(*dc, *draw.text_factory().get(), filter->selected_text(), {44, 4, w - 38, h - 4},
+                  15 * a.textScale, ink);
+            symbol(draw, open ? 0xE70E : 0xE70D, {w - 28, h / 2}, 12, ink);
+            focus(draw, {w, h}, s);
+        });
+    filter->set_row_renderer([this](ScopedSurfaceDraw& draw, std::size_t i, std::wstring_view text, Size size,
+                                    ui::State s, const auto&) {
+        const auto& a = app_.appearance();
+        const float w = size.width, h = size.height;
+        auto* dc = draw.context().get();
+        const bool active = s.selected || s.focused;
+        const unsigned color = a.highContrast ? (active ? a.colors.highlightText : a.colors.buttonText)
+                                              : (active || solid_ ? 0xffffff : 0x12182b);
+        if (active || s.hovered) {
+            dc->FillRoundedRectangle(
+                {{1, 1, w - 1, h - 1}, 10, 10},
+                draw.solid_brush(active ? (a.highContrast ? a.colors.highlight : 0x087dfa) : color, active ? 1.f
+                                                                                                    : a.highContrast
+                                                                                                        ? .22f
+                                                                                                        : .10f));
+        }
+        auto* ink = draw.solid_brush(color);
+        if (filter->selected() == i) {
+            symbol(draw, 0xE73E, {18, h / 2}, 13, ink);
+        }
+        label(*dc, *draw.text_factory().get(), text, {28, 0, w - 22, h}, 15 * a.textScale, ink);
+    });
+    add(filter);
+}
+
+void Stage::arrangeFilter() {
+    const float scale = app_.appearance().textScale;
+    filter->set_popup_presentation(
+        {.minimumRowHeight = 36 * scale, .padding = 13, .paintHost = [this](ScopedSurfaceDraw& draw, Size size) {
+             plate(draw, menu_, size, 18, 0, .45f);
+         }});
+    filter->set_preferred_size({82 + 76 * scale, std::max(60.f, 34 * scale)});
+}
+
+void Stage::picture(ID2D1DeviceContext& dc, ID2D1Bitmap1* art, float w, float h, float top) {
+    const auto selected = filter->selected().value_or(0);
+    const float fit = std::max(w / 1440, h / 960);
+    if (!selected) {
+        dc.DrawBitmap(art,
+                      {w / 2 - 720 * fit, top + h / 2 - 480 * fit, w / 2 + 720 * fit, top + h / 2 + 480 * fit});
+        return;
+    }
+
+    const D2D1::Matrix5x4F matrices[] = {
+        {1.02f, .04f, .02f, 0, .08f, .93f, .02f, 0, .06f, .04f, .75f, 0, 0, 0, 0, 1, .015f, 0, 0, 0},
+        {.69f, .06f, .05f, 0, .06f, .94f, .07f, 0, .05f, .10f, 1.f, 0, 0, 0, 0, 1, 0, .03f, .04f, 0},
+        {.213f, .213f, .213f, 0, .715f, .715f, .715f, 0, .072f, .072f, .072f, 0, 0, 0, 0, 1, 0, 0, 0, 0}};
+    wil::com_ptr<ID2D1Effect> matrix;
+    THROW_IF_FAILED(dc.CreateEffect(CLSID_D2D1ColorMatrix, matrix.put()));
+    THROW_IF_FAILED(matrix->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX,
+                                     static_cast<const D2D1_MATRIX_5X4_F&>(matrices[selected - 1])));
+    THROW_IF_FAILED(D2D1::SetDpiCompensatedEffectInput(&dc, matrix.get(), 0, art));
+    dc.SetTransform(D2D1::Matrix3x2F::Scale(fit, fit) *
+                    D2D1::Matrix3x2F::Translation(w / 2 - 720 * fit, top + h / 2 - 480 * fit));
+    dc.DrawImage(matrix.get());
+    dc.SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 void Stage::traffic(unsigned i, std::wstring name, unsigned command) {
@@ -179,6 +269,8 @@ void Stage::traffic(unsigned i, std::wstring name, unsigned command) {
 
 void Stage::on_layout_updated() {
     const auto [x, y, w, h] = bounds();
+    place(*filter, w - 76 - (82 + 76 * app_.appearance().textScale), 12, 82 + 76 * app_.appearance().textScale,
+          std::max(60.f, 34 * app_.appearance().textScale));
     place(*resetButton, w - 76, 12, 60, 60);
     place(*dock_, (w - barWidth) / 2, h - 100, barWidth, barHeight);
 }
@@ -186,7 +278,8 @@ void Stage::on_layout_updated() {
 void Stage::point(Point position) {
     const auto old = pointer_;
     pointer_ = position;
-    for (auto* item : {static_cast<Element*>(dock_.get()), static_cast<Element*>(resetButton.get())}) {
+    for (auto* item : {static_cast<Element*>(dock_.get()), static_cast<Element*>(resetButton.get()),
+                       static_cast<Element*>(filter.get())}) {
         const auto r = item->bounds();
         if (r.contains(position.x, position.y) || r.contains(old.x, old.y)) {
             item->invalidate();
@@ -204,6 +297,7 @@ void Stage::navigate(float pages) {
 }
 
 void Stage::reset() {
+    filter->set_selected(0);
     night->set_checked(false);
     brightness->set_value(65);
     navigate(-scroll_.target);
@@ -272,9 +366,7 @@ void Stage::backdrop(Size size, float scale) {
             dc.PushAxisAlignedClip({0, top, w, top + h}, D2D1_ANTIALIAS_MODE_ALIASED);
             const auto end = wil::scope_exit([&] { dc.PopAxisAlignedClip(); });
             if (!a.highContrast) {
-                const float fit = std::max(w / 1440, h / 960);
-                dc.DrawBitmap(prints_[page].bitmap(), {w / 2 - 720 * fit, top + h / 2 - 480 * fit,
-                                                       w / 2 + 720 * fit, top + h / 2 + 480 * fit});
+                picture(dc, prints_[page].bitmap(), w, h, top);
                 const float twilight = std::clamp(dusk_.value, 0.f, 1.f);
                 if (twilight > 0) {
                     ink->SetColor(Color(0x060e3f, .73f * twilight));

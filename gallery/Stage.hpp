@@ -47,6 +47,7 @@ public:
     float destination() const { return scroll_.target; }
     bool moving() const { return timer_.running(); }
     bool still{}; // Also used for deterministic offscreen rendering.
+    std::shared_ptr<ui::Dropdown> filter;
     std::shared_ptr<ui::Toggle> night;
     std::shared_ptr<ui::Slider> brightness;
     std::shared_ptr<ui::Button> previous, next, resetButton;
@@ -61,6 +62,9 @@ private:
     void plate(ScopedSurfaceDraw&, Tile&, Size, float radius, float pressure = 0, float tint = 0);
     void focus(ScopedSurfaceDraw&, Size, ui::State);
     std::shared_ptr<ui::Button> button(std::wstring, std::function<void()>, wchar_t icon);
+    void makeFilter();
+    void arrangeFilter();
+    void picture(ID2D1DeviceContext&, ID2D1Bitmap1*, float w, float h, float top);
     void traffic(unsigned, std::wstring, unsigned command);
     void track(ScopedSurfaceDraw&, const ui::Control&, ui::State, Track&, float position);
     void toolbar(ScopedSurfaceDraw&, Size);
@@ -76,7 +80,8 @@ private:
     Size view_{};
     Clock::time_point now_{};
     Spring scroll_;
-    Tile bar_;
+    Tile bar_, trigger_, menu_;
+    Connection filterChanged_;
     Track nightTrack_, exposure_;
     Spring dusk_;
     Connection nightChanged_;

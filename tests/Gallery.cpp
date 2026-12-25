@@ -38,7 +38,8 @@ void save(const wchar_t* name, ID2D1Bitmap1& pixels) {
     THROW_IF_FAILED(encoder->Commit());
 }
 
-void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const wchar_t* file = nullptr) {
+void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const wchar_t* file = nullptr,
+            bool grayscale = false) {
     using namespace winrt::Windows::Graphics::DirectX;
     auto& graphics = app.graphics();
     tree.set_viewport({w * 96.f / dpi, h * 96.f / dpi});
@@ -47,7 +48,7 @@ void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const
         {float(w), float(h)}, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
     ScopedSurfaceDraw draw{surface, graphics, dpi};
     tree.paint(draw);
-    if (!file) {
+    if (!file && !grayscale) {
         draw.finish();
         return;
     }
@@ -63,14 +64,23 @@ void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const
     dc->PushAxisAlignedClip(draw.update_bounds(), D2D1_ANTIALIAS_MODE_ALIASED);
     THROW_IF_FAILED(copied);
     draw.finish();
-    save(file, *copy.get());
+    if (grayscale && !app.appearance().highContrast) {
+        D2D1_MAPPED_RECT mapped;
+        THROW_IF_FAILED(copy->Map(D2D1_MAP_OPTIONS_READ, &mapped));
+        const auto* corner = mapped.bits + (h - 10) * mapped.pitch + (w - 10) * 4;
+        const bool gray = std::abs(corner[0] - corner[2]) < 3;
+        THROW_IF_FAILED(copy->Unmap());
+        check(gray, "The filtered image did not cover the high-DPI viewport");
+    }
+    if (file) {
+        save(file, *copy.get());
+    }
 }
 
 void gallery(Application& app, bool preview) {
     auto stage = std::make_shared<Stage>(app, false);
     stage->still = true;
-    Viewer window{app, stage};
-    auto& tree = window.elements();
+    ElementTree tree{std::make_shared<ui::PopupHost>(stage)};
     render(app, tree, 1000, 680, 96, preview ? L"Vista.png" : nullptr);
     check(tree.pointer({.kind = PointerEvent::Kind::wheel, .position = {200, 200}, .wheelDelta = -1}), "Wheel");
     check(stage->destination() > 0, "No scroll");
@@ -99,8 +109,17 @@ void gallery(Application& app, bool preview) {
     stage->resetButton->accessibility()->invoke();
     check(!stage->night->checked(), "Night reset");
     check(stage->brightness->value() == 65, "Brightness reset");
+    check(stage->filter->open(), "Open menu");
+    render(app, tree, 1000, 680, 96, preview ? L"Menu.png" : nullptr);
+    check(tree.key({VK_DOWN, true}) && tree.key({VK_ESCAPE, true}) && !stage->filter->expanded(), "Cancel filter");
+    check(stage->filter->selected() == 0 && stage->filter->open(), "Cancel changed selection");
+    check(tree.key({VK_DOWN, true}) && tree.key({VK_RETURN, true}), "Pick filter");
+    check(stage->filter->selected() == 1, "Filter did not commit");
+    render(app, tree, 1000, 680, 96);
+    stage->filter->set_selected(3);
+    render(app, tree, 1000, 680, 96, preview ? L"Noir.png" : nullptr);
     app.graphics().recreate();
-    render(app, tree, 960, 880, 192);
+    render(app, tree, 960, 880, 192, preview ? L"Dpi.png" : nullptr, true);
     check(!stage->moving(), "Reduced motion scheduled a frame");
     Spring spring{};
     const auto now = Clock::now();
@@ -118,6 +137,11 @@ int main(int argc, char** argv) try {
     const auto command = argc > 1 ? std::string_view{argv[1]} : std::string_view{};
     Application app{command == "--warp"};
     gallery(app, command == "--preview");
+    {
+        auto stage = std::make_shared<Stage>(app, true);
+        Viewer viewer{app, stage};
+        render(app, viewer.elements(), 800, 540, 96);
+    }
     app.close();
     return 0;
 } catch (const std::exception& e) {

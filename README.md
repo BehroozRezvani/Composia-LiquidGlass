@@ -26,7 +26,9 @@ exercise software rendering or `--opaque` to turn off transparency.
 
 Scroll with the mouse wheel or step between scenes with the arrows or Page Up
 and Page Down. Drag the sun slider to adjust brightness or use the moon
-switch for night mode. The round arrow resets the view. Tab moves between controls.
+switch for night mode. Choose Original, Amber, Glacial or Noir from the glass
+menu. Escape cancels the selection. The round arrow resets the view. Tab
+moves between controls.
 
 ## Rendering
 
