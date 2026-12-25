@@ -1,0 +1,86 @@
+#pragma once
+
+#include "Glass.hpp"
+#include <composia/Application.hpp>
+#include <composia/Controls.hpp>
+#include <composia/ElementWindow.hpp>
+#include <composia/Panel.hpp>
+#include <composia/ScopedSurfaceDraw.hpp>
+#include <array>
+#include <chrono>
+
+namespace vista {
+using namespace composia;
+namespace ui = composia::controls;
+using layout::Point;
+using layout::Rect;
+using layout::Size;
+using Clock = std::chrono::steady_clock;
+
+// The exact damped oscillator solution between paints. Changing the destination
+// retains both the current position and velocity.
+struct Spring {
+    float value{}, target{}, velocity{};
+    Clock::time_point last{};
+    bool to(float goal, Clock::time_point now, bool animate, float rate = 22);
+    bool step(Clock::time_point now, bool animate, float rate = 22);
+};
+
+struct Tile {
+    glass::Layer layer;
+    glass::Lens shape{};
+    std::uint64_t serial{};
+};
+
+class Stage final : public Element {
+public:
+    explicit Stage(Application&, bool opaque);
+    void settings();
+    void point(Point);
+    void navigate(float pages);
+    void reset();
+    float destination() const { return scroll_.target; }
+    bool moving() const { return timer_.running(); }
+    bool still{}; // Also used for deterministic offscreen rendering.
+    std::shared_ptr<ui::Button> previous, next, resetButton;
+
+private:
+    void on_layout_updated() override;
+    bool on_pointer(const PointerEvent&) override;
+    bool on_key(const KeyEvent&) override;
+    void paint(ScopedSurfaceDraw&) override;
+    void backdrop(Size, float scale);
+    void request(Rect);
+    void plate(ScopedSurfaceDraw&, Tile&, Size, float radius, float pressure = 0, float tint = 0);
+    void focus(ScopedSurfaceDraw&, Size, ui::State);
+    std::shared_ptr<ui::Button> button(std::wstring, std::function<void()>, wchar_t icon);
+    void traffic(unsigned, std::wstring, unsigned command);
+    void toolbar(ScopedSurfaceDraw&, Size);
+
+    Application& app_;
+    glass::Renderer glass_;
+    glass::Layer scene_;
+    std::array<glass::Layer, 3> prints_;
+    std::uint64_t generation_{}, serial_{};
+    bool dirty_{true}, opaque_{}, solid_{}, animate_{};
+    float scale_{};
+    Point origin_{}, pointer_{-500, -500};
+    Size view_{};
+    Clock::time_point now_{};
+    Spring scroll_;
+    Tile bar_;
+    std::shared_ptr<Panel> dock_;
+    Rect damage_{};
+    Timer timer_;
+    Connection changed_;
+};
+
+class Viewer final : public ElementWindow {
+public:
+    Viewer(Application&, const std::shared_ptr<Stage>&);
+
+private:
+    std::optional<LRESULT> on_message(UINT, WPARAM, LPARAM) override;
+    std::shared_ptr<Stage> stage_;
+};
+} // namespace vista

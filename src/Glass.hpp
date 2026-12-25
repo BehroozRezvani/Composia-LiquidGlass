@@ -11,6 +11,7 @@ struct Lens {
     composia::layout::Rect bounds;
     float radius{}, inset{6}, depth{1}, blur{1};
     float lightX{-.5f}, lightY{-.8f}, pressure{}, tint{};
+    bool operator==(const Lens&) const = default;
 };
 
 // A reusable offscreen image. Keep one per independently drawn layer. A bitmap

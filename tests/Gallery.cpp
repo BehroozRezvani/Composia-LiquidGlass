@@ -1,0 +1,107 @@
+#include "Stage.hpp"
+#include <composia/ElementAccessibility.hpp>
+#include <wincodec.h>
+#include <iostream>
+
+using namespace vista;
+
+namespace {
+void check(bool value, const char* message) {
+    if (!value) {
+        throw std::runtime_error(message);
+    }
+}
+
+void save(const wchar_t* name, ID2D1Bitmap1& pixels) {
+    wil::com_ptr<IWICImagingFactory> wic;
+    THROW_IF_FAILED(
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put())));
+    wil::com_ptr<IWICStream> stream;
+    THROW_IF_FAILED(wic->CreateStream(stream.put()));
+    THROW_IF_FAILED(stream->InitializeFromFilename(name, GENERIC_WRITE));
+    wil::com_ptr<IWICBitmapEncoder> encoder;
+    THROW_IF_FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put()));
+    THROW_IF_FAILED(encoder->Initialize(stream.get(), WICBitmapEncoderNoCache));
+    wil::com_ptr<IWICBitmapFrameEncode> frame;
+    THROW_IF_FAILED(encoder->CreateNewFrame(frame.put(), nullptr));
+    THROW_IF_FAILED(frame->Initialize(nullptr));
+    const auto size = pixels.GetPixelSize();
+    THROW_IF_FAILED(frame->SetSize(size.width, size.height));
+    auto format = GUID_WICPixelFormat32bppBGRA;
+    THROW_IF_FAILED(frame->SetPixelFormat(&format));
+    D2D1_MAPPED_RECT data;
+    THROW_IF_FAILED(pixels.Map(D2D1_MAP_OPTIONS_READ, &data));
+    const auto unmap = wil::scope_exit([&] { LOG_IF_FAILED(pixels.Unmap()); });
+    THROW_IF_FAILED(frame->WritePixels(size.height, data.pitch, data.pitch * size.height, data.bits));
+    THROW_IF_FAILED(frame->Commit());
+    THROW_IF_FAILED(encoder->Commit());
+}
+
+void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const wchar_t* file = nullptr) {
+    using namespace winrt::Windows::Graphics::DirectX;
+    auto& graphics = app.graphics();
+    tree.set_viewport({w * 96.f / dpi, h * 96.f / dpi});
+    tree.update_layout();
+    auto surface = graphics.composition_device().CreateDrawingSurface(
+        {float(w), float(h)}, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+    ScopedSurfaceDraw draw{surface, graphics, dpi};
+    tree.paint(draw);
+    if (!file) {
+        draw.finish();
+        return;
+    }
+    auto* dc = draw.context().get();
+    wil::com_ptr<ID2D1Bitmap1> copy;
+    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                               dc->GetPixelFormat());
+    THROW_IF_FAILED(dc->CreateBitmap({w, h}, nullptr, 0, props, copy.put()));
+    const auto [x, y] = draw.update_offset();
+    const D2D1_RECT_U rect{UINT(x), UINT(y), UINT(x) + w, UINT(y) + h};
+    dc->PopAxisAlignedClip();
+    const HRESULT copied = copy->CopyFromRenderTarget(nullptr, dc, &rect);
+    dc->PushAxisAlignedClip(draw.update_bounds(), D2D1_ANTIALIAS_MODE_ALIASED);
+    THROW_IF_FAILED(copied);
+    draw.finish();
+    save(file, *copy.get());
+}
+
+void gallery(Application& app, bool preview) {
+    auto stage = std::make_shared<Stage>(app, false);
+    stage->still = true;
+    Viewer window{app, stage};
+    auto& tree = window.elements();
+    render(app, tree, 1000, 680, 96, preview ? L"Vista.png" : nullptr);
+    check(tree.pointer({.kind = PointerEvent::Kind::wheel, .position = {200, 200}, .wheelDelta = -1}), "Wheel");
+    check(stage->destination() > 0, "No scroll");
+    render(app, tree, 1000, 680, 96, preview ? L"Scroll.png" : nullptr);
+    stage->reset();
+    check(tree.focus(stage->next.get()) && tree.key({VK_RETURN, true}), "Keyboard button");
+    check(stage->destination() == 1, "Next");
+    render(app, tree, 1000, 680, 96, preview ? L"Second.png" : nullptr);
+    stage->previous->accessibility()->invoke();
+    check(stage->destination() == 0, "Automation button");
+    app.graphics().recreate();
+    render(app, tree, 960, 880, 192);
+    check(!stage->moving(), "Reduced motion scheduled a frame");
+    Spring spring{};
+    const auto now = Clock::now();
+    spring.step(now, true);
+    const auto press = now + std::chrono::seconds{3};
+    check(spring.to(1, press, true) && spring.value == 0, "Press skipped the transition after idle");
+    check(spring.step(press + std::chrono::milliseconds{45}, true) && spring.value > 0 && spring.value < 1,
+          "Spring");
+    spring.target = 0;
+    check(!spring.step(press + std::chrono::seconds{1}, true) && spring.value == 0, "Spring did not settle");
+}
+}
+
+int main(int argc, char** argv) try {
+    const auto command = argc > 1 ? std::string_view{argv[1]} : std::string_view{};
+    Application app{command == "--warp"};
+    gallery(app, command == "--preview");
+    app.close();
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

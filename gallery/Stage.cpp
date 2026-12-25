@@ -1,0 +1,397 @@
+#include "Stage.hpp"
+#include "Landscape.hpp"
+#include <algorithm>
+#include <cmath>
+#include <winrt/Windows.UI.ViewManagement.h>
+
+namespace vista {
+namespace {
+using Color = D2D1::ColorF;
+using Box = D2D1_RECT_F;
+using Ink = ID2D1Brush*;
+constexpr float barWidth = 218;
+constexpr float barHeight = 74;
+
+void place(Element& control, float x, float y, float width, float height) {
+    control.set_preferred_size({width, height});
+    control.set_offset({x, y});
+}
+
+unsigned indexOf(int page) {
+    return static_cast<unsigned>((page % 3 + 3) % 3);
+}
+
+void label(ID2D1DeviceContext& dc, IDWriteFactory& factory, std::wstring_view text, Box bounds, float size,
+           Ink brush, const wchar_t* family = L"Segoe UI",
+           DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_SEMI_BOLD) {
+    wil::com_ptr<IDWriteTextFormat> format;
+    THROW_IF_FAILED(factory.CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                             DWRITE_FONT_STRETCH_NORMAL, size, L"en-US", format.put()));
+    THROW_IF_FAILED(format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER));
+    THROW_IF_FAILED(format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+    THROW_IF_FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+    dc.DrawText(text.data(), static_cast<UINT32>(text.size()), format.get(), bounds, brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+void symbol(ScopedSurfaceDraw& draw, wchar_t code, Point center, float size, Ink brush) {
+    const auto [x, y] = center;
+    label(*draw.context().get(), *draw.text_factory().get(), {&code, 1}, {x - size, y - size, x + size, y + size},
+          size, brush, L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_NORMAL);
+}
+
+bool effects() noexcept {
+    try {
+        return winrt::Windows::UI::ViewManagement::UISettings{}.AdvancedEffectsEnabled();
+    } catch (...) { return false; }
+}
+}
+
+bool Spring::step(Clock::time_point now, bool animate, float rate) {
+    const float dt = std::max(0.f, std::chrono::duration<float>(now - last).count());
+    last = now;
+    if (!animate) {
+        value = target;
+        velocity = 0;
+        return false;
+    }
+    const float x = value - target, omega = rate * .86f;
+    const float c = std::cos(omega * dt), s = std::sin(omega * dt), decay = std::exp(-rate * dt);
+    const float v = (velocity + rate * x) / omega;
+    value = target + decay * (x * c + v * s);
+    velocity = decay * (omega * (v * c - x * s) - rate * (x * c + v * s));
+    if (std::abs(value - target) < .0005f && std::abs(velocity) < .006f) {
+        value = target;
+        velocity = 0;
+        return false;
+    }
+    return true;
+}
+
+bool Spring::to(float goal, Clock::time_point now, bool animate, float rate) {
+    if (goal != target) {
+        step(now, animate, rate);
+        target = goal;
+    }
+    return step(now, animate, rate);
+}
+
+Stage::Stage(Application& app, bool opaque)
+    : Element({.kind = ElementLayout::Kind::canvas}), app_(app), glass_(app.graphics()), opaque_(opaque),
+      timer_(app, [this] {
+          const auto region = std::exchange(damage_, Rect{});
+          invalidate(region);
+      }) {
+    settings();
+    changed_ = app.on_appearance_changed([this](const Appearance&) { settings(); });
+    observe_layout();
+    resetButton = button(L"Reset view", [this] { reset(); }, 0xE72C);
+    add(resetButton);
+
+    dock_ = std::make_shared<Panel>([this](ScopedSurfaceDraw& draw, Size size) { toolbar(draw, size); },
+                                    ElementLayout{.kind = ElementLayout::Kind::canvas});
+    add(dock_);
+    previous = button(L"Previous landscape", [this] { navigate(-1); }, 0xE76B);
+    next = button(L"Next landscape", [this] { navigate(1); }, 0xE76C);
+    dock_->add(previous);
+    dock_->add(next);
+    place(*previous, 12, 12, 50, 50);
+    place(*next, barWidth - 62, 12, 50, 50);
+    traffic(0, L"Close", SC_CLOSE);
+    traffic(1, L"Minimize", SC_MINIMIZE);
+    traffic(2, L"Zoom", SC_MAXIMIZE);
+}
+
+void Stage::settings() {
+    solid_ = opaque_ || app_.appearance().highContrast || !effects();
+    dirty_ = true;
+    invalidate();
+}
+
+void Stage::traffic(unsigned i, std::wstring name, unsigned command) {
+    auto item = std::make_shared<ui::Button>(name, [this, command] {
+        if (auto* window = host_window()) {
+            const HWND hwnd = window->hwnd();
+            const auto code = command == SC_MAXIMIZE && IsZoomed(hwnd) ? SC_RESTORE : command;
+            PostMessageW(hwnd, WM_SYSCOMMAND, code, 0);
+        }
+    });
+    item->set_tooltip(name);
+    item->set_renderer([this, i](ScopedSurfaceDraw& draw, const ui::Control&, ui::State state, const auto&) {
+        const auto& a = app_.appearance();
+        constexpr unsigned colors[]{0xff6059, 0xffbd44, 0x28c840};
+        const D2D1_ELLIPSE dot{{11, 13}, 6.5f, 6.5f};
+        auto* dc = draw.context().get();
+        dc->FillEllipse(dot, draw.solid_brush(a.highContrast ? a.colors.buttonFace : colors[i]));
+        dc->DrawEllipse(
+            dot, draw.solid_brush(a.highContrast ? a.colors.buttonText : 0x000000, a.highContrast ? 1.f : .18f));
+        if (state.hovered || state.focusVisible || a.highContrast) {
+            constexpr wchar_t signs[]{0xE711, 0xE738, 0xE740};
+            symbol(draw, signs[i], {11, 13}, 8, draw.solid_brush(a.highContrast ? a.colors.buttonText : 0x26140b));
+        }
+        if (state.focusVisible) {
+            dc->DrawEllipse({{11, 13}, 9, 9}, draw.solid_brush(a.colors.highlight), 2);
+        }
+    });
+    place(*item, 13 + 22.f * i, 14, 22, 26);
+    add(item);
+}
+
+void Stage::on_layout_updated() {
+    const auto [x, y, w, h] = bounds();
+    place(*resetButton, w - 76, 12, 60, 60);
+    place(*dock_, (w - barWidth) / 2, h - 100, barWidth, barHeight);
+}
+
+void Stage::point(Point position) {
+    const auto old = pointer_;
+    pointer_ = position;
+    for (auto* item : {static_cast<Element*>(dock_.get()), static_cast<Element*>(resetButton.get())}) {
+        const auto r = item->bounds();
+        if (r.contains(position.x, position.y) || r.contains(old.x, old.y)) {
+            item->invalidate();
+        }
+    }
+}
+
+void Stage::navigate(float pages) {
+    if (scroll_.value == scroll_.target) {
+        scroll_.last = Clock::now();
+    }
+    scroll_.target += pages;
+    dirty_ = true;
+    invalidate();
+}
+
+void Stage::reset() {
+    navigate(-scroll_.target);
+}
+
+bool Stage::on_pointer(const PointerEvent& e) {
+    if (e.kind != PointerEvent::Kind::wheel) {
+        return false;
+    }
+    navigate(-e.wheelDelta * (e.wheelPages ? 1 : .18f));
+    return true;
+}
+
+bool Stage::on_key(const KeyEvent& e) {
+    if (!e.down || e.alt || e.control) {
+        return false;
+    }
+    if (e.key == VK_NEXT || e.key == VK_PRIOR) {
+        navigate(e.key == VK_NEXT ? 1.f : -1.f);
+        return true;
+    }
+    return false;
+}
+
+void Stage::request(Rect r) {
+    if (timer_.running()) {
+        const float x = std::min(damage_.x, r.x), y = std::min(damage_.y, r.y);
+        damage_ = {x, y, std::max(damage_.x + damage_.width, r.x + r.width) - x,
+                   std::max(damage_.y + damage_.height, r.y + r.height) - y};
+    } else {
+        damage_ = r;
+        timer_.start(std::chrono::milliseconds{16});
+    }
+}
+
+void Stage::backdrop(Size size, float scale) {
+    auto& graphics = app_.graphics();
+    if (generation_ != graphics.generation()) {
+        generation_ = graphics.generation();
+        prints_ = {};
+        dirty_ = true;
+    }
+    const auto& a = app_.appearance();
+    const float w = size.width, h = size.height;
+    if (!dirty_ && w == view_.width && h == view_.height && scale == scale_) {
+        return;
+    }
+    const int base = static_cast<int>(std::floor(scroll_.value));
+    const float offset = std::round((scroll_.value - base) * h * scale) / scale;
+    if (!a.highContrast) {
+        for (int i = base; i <= base + (offset > 0); ++i) {
+            auto& art = prints_[indexOf(i)];
+            if (!art.bitmap()) {
+                glass_.paint(art, {1440, 960}, 1, [&](auto& dc) { landscape(dc, indexOf(i)); });
+            }
+        }
+    }
+    glass_.paint(scene_, size, scale, [&](ID2D1DeviceContext& dc) {
+        dc.Clear(Color(a.highContrast ? a.colors.window : 0x18203b));
+        wil::com_ptr<ID2D1SolidColorBrush> ink;
+        THROW_IF_FAILED(
+            dc.CreateSolidColorBrush(Color(a.highContrast ? a.colors.windowText : 0xffffff), ink.put()));
+        for (int i = 0; i <= int(offset > 0); ++i) {
+            const auto page = indexOf(base + i);
+            const float top = h * i - offset;
+            dc.PushAxisAlignedClip({0, top, w, top + h}, D2D1_ANTIALIAS_MODE_ALIASED);
+            const auto end = wil::scope_exit([&] { dc.PopAxisAlignedClip(); });
+            if (!a.highContrast) {
+                const float fit = std::max(w / 1440, h / 960);
+                dc.DrawBitmap(prints_[page].bitmap(), {w / 2 - 720 * fit, top + h / 2 - 480 * fit,
+                                                       w / 2 + 720 * fit, top + h / 2 + 480 * fit});
+            }
+            constexpr const wchar_t* places[]{L"Moraine Lake", L"Lake Bled", L"Loch Lomond"};
+            constexpr const wchar_t* countries[]{L"C A N A D A", L"S L O V E N I A", L"S C O T L A N D"};
+            const float title = std::min({w * .087f, h * .081f, 60.f * a.textScale});
+            const float y = top + h - 120.f;
+            auto& factory = *graphics.text_factory().get();
+            label(dc, factory, countries[page], {0, y - title * 1.48f - 14, w, y - title * 1.48f + 14},
+                  std::min(title * .27f, 13 * a.textScale), ink.get());
+            label(dc, factory, places[page], {0, y - title * 1.32f, w, y + title * .11f}, title, ink.get(),
+                  L"Segoe UI", DWRITE_FONT_WEIGHT_BOLD);
+        }
+    });
+    dirty_ = false;
+    view_ = size;
+    scale_ = scale;
+    ++serial_;
+}
+
+void Stage::paint(ScopedSurfaceDraw& draw) {
+    auto* dc = draw.context().get();
+    D2D1_MATRIX_3X2_F m;
+    dc->GetTransform(&m);
+    origin_ = {m._31, m._32};
+    float dpi, unused;
+    dc->GetDpi(&dpi, &unused);
+    now_ = Clock::now();
+    const auto& a = app_.appearance();
+    animate_ = !still && a.animations && !a.highContrast;
+    const auto b = bounds();
+    if (b.width <= 0 || b.height <= 0) {
+        return;
+    }
+    // A hover repaint can arrive between full animation frames. Keep the
+    // backdrop in sync with the undamaged part of the same surface.
+    const auto update = draw.update_bounds();
+    if (update.left <= 0 && update.top <= 0 && update.right >= b.width - .01f && update.bottom >= b.height - .01f) {
+        const float old = scroll_.value;
+        if (scroll_.step(now_, animate_, 14)) {
+            request({0, 0, b.width, b.height});
+        } else {
+            scroll_.value = scroll_.target = std::fmod(scroll_.target, 3.f);
+        }
+        dirty_ |= old != scroll_.value;
+    }
+    backdrop({b.width, b.height}, dpi / 96);
+    dc->DrawBitmap(scene_.bitmap());
+}
+
+void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, float pressure, float tint) {
+    auto* dc = draw.context().get();
+    const auto& a = app_.appearance();
+    const float w = size.width, h = size.height;
+    const float inset = 6 + 1.5f * pressure;
+    if (solid_) {
+        const D2D1_ROUNDED_RECT r{{inset, inset, w - inset, h - inset}, radius, radius};
+        dc->FillRoundedRectangle(r, draw.solid_brush(a.highContrast ? a.colors.buttonFace : 0x323443));
+        dc->DrawRoundedRectangle(r, draw.solid_brush(a.highContrast ? a.colors.buttonText : 0x6c7083));
+        return;
+    }
+    D2D1_MATRIX_3X2_F m;
+    dc->GetTransform(&m);
+    const float x = m._31 - origin_.x, y = m._32 - origin_.y;
+    const float dx = (pointer_.x - x - w * .5f) / (w * .5f);
+    const float dy = (pointer_.y - y - h * .5f) / (h * .5f);
+    const bool hot = std::abs(dx) <= 1 && std::abs(dy) <= 1;
+    glass::Lens spec{{x, y, w, h}, radius, inset, 1, 1, hot ? dx : -.6f, hot ? dy : -1, pressure, tint};
+    if (tile.serial != serial_ || !(spec == tile.shape)) {
+        glass_.refract(tile.layer, scene_, spec);
+        tile.serial = serial_;
+        tile.shape = spec;
+    }
+    dc->DrawBitmap(tile.layer.bitmap());
+}
+
+void Stage::focus(ScopedSurfaceDraw& draw, Size size, ui::State s) {
+    if (!s.focusVisible) {
+        return;
+    }
+    const D2D1_ROUNDED_RECT r{{3, 3, size.width - 3, size.height - 3}, size.height / 2, size.height / 2};
+    auto* dc = draw.context().get();
+    const auto& a = app_.appearance();
+    if (!a.highContrast) {
+        dc->DrawRoundedRectangle(r, draw.solid_brush(0x133151), 4);
+    }
+    dc->DrawRoundedRectangle(r, draw.solid_brush(a.highContrast ? a.colors.highlight : 0xffffff), 2);
+}
+
+std::shared_ptr<ui::Button> Stage::button(std::wstring name, std::function<void()> action, wchar_t icon) {
+    auto button = std::make_shared<ui::Button>(name, std::move(action));
+    button->set_tooltip(name);
+    button->set_cursor(Cursor::hand);
+    auto tile = std::make_shared<Tile>();
+    button->set_renderer([this, icon, tile, spring = Spring{}](ScopedSurfaceDraw& draw, const ui::Control& c,
+                                                               ui::State s, const auto&) mutable {
+        const auto [x, y, w, h] = c.bounds();
+        const bool standalone = &c == resetButton.get();
+        if (spring.to(s.pressed ? 1.f : s.hovered ? .3f : 0, now_, animate_)) {
+            request(c.viewport_bounds());
+        }
+        const auto& a = app_.appearance();
+        unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;
+        if (standalone) {
+            plate(draw, *tile, {w, h}, h / 2, spring.value);
+            if (!solid_) {
+                color = 0x182038;
+            }
+        } else if (spring.value > 0) {
+            auto* dc = draw.context().get();
+            dc->FillEllipse({{w / 2, h / 2}, 20, 20},
+                            draw.solid_brush(a.highContrast ? a.colors.highlight : 0xffffff,
+                                             a.highContrast ? 1 : std::min(1.f, .35f * spring.value)));
+            if (a.highContrast) {
+                color = a.colors.highlightText;
+            }
+        }
+        symbol(draw, icon, {w / 2, h / 2}, (standalone ? 20 : 18) - 2 * spring.value, draw.solid_brush(color));
+        focus(draw, {w, h}, s);
+    });
+    return button;
+}
+
+void Stage::toolbar(ScopedSurfaceDraw& draw, Size size) {
+    plate(draw, bar_, size, size.height / 2);
+    auto* dc = draw.context().get();
+    const auto& a = app_.appearance();
+    const auto page = indexOf(static_cast<int>(std::round(scroll_.value)));
+    for (unsigned i = 0; i < 3; ++i) {
+        const float r = page == i ? 4.f : 2.8f;
+        dc->FillEllipse({{size.width / 2 + (float(i) - 1) * 16, size.height / 2}, r, r},
+                        draw.solid_brush(a.highContrast ? a.colors.buttonText : 0xffffff,
+                                         page == i || a.highContrast ? 1 : .45f));
+    }
+}
+
+Viewer::Viewer(Application& app, const std::shared_ptr<Stage>& stage)
+    : ElementWindow(
+          app, L"Vista", 1000, 680, std::make_shared<ui::PopupHost>(stage),
+          Options{.style = {}, .frame = Frame::resizable_borderless, .corners = Corners::round, .shadow = true}),
+      stage_(stage) {
+    set_frame_hit_test([this](Point p) -> LRESULT {
+        return p.y < 64 && elements().hit_test(p) == stage_.get() ? HTCAPTION : HTCLIENT;
+    });
+}
+
+std::optional<LRESULT> Viewer::on_message(UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_GETMINMAXINFO) {
+        auto& min = reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize;
+        min = {static_cast<LONG>(480 * scale()), static_cast<LONG>(440 * scale())};
+        return 0;
+    }
+    if (msg == WM_SETTINGCHANGE) {
+        stage_->settings();
+    }
+    if (msg == WM_MOUSEMOVE) {
+        stage_->point(pointer_position(lp));
+    }
+    if (msg == WM_MOUSELEAVE) {
+        stage_->point({-500, -500});
+    }
+    return ElementWindow::on_message(msg, wp, lp);
+}
+} // namespace vista
