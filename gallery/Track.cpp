@@ -11,15 +11,17 @@ bool Knob::update(float value, bool held, bool toggle, float span, Clock::time_p
         travel.last = now;
     }
     const float dt = std::chrono::duration<float>(now - travel.last).count();
-    const bool crossing = toggle && animate && std::abs(travel.value - value) > .08f;
     const bool moving = toggle ? travel.to(value, now, animate, 15, .7f)
                                : travel.to(value, now, animate, 30, 1);
+    // A new spring target takes effect from this sample. Release at the
+    // position we just reached so the next interval already shrinks the knob.
+    const bool crossing = toggle && animate && std::abs(travel.value - value) > .08f;
     const bool pressing = press.to(held || crossing ? 1.f : 0.f, now, animate);
     const float speed = travel.velocity * span / sliderUnit;
     const float stretch = std::clamp(speed * .00009f, -.04f, .04f);
     strain = toggle || !animate ? 0 : std::lerp(strain, stretch, std::clamp(dt * 18, 0.f, 1.f));
     if (std::abs(strain) < .0001f) { strain = 0; }
-    return moving || pressing || strain != 0 || crossing;
+    return moving || pressing || strain != 0;
 }
 
 glass::Lens Knob::lens(float x, float y, bool toggle) const {

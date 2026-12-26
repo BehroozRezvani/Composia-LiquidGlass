@@ -108,6 +108,20 @@ void clippedFeedback(Application& app, ElementTree& tree, Stage& stage) {
 void knobs() {
     using namespace std::chrono_literals;
     const auto t = Clock::now();
+    // A keyboard toggle releases the lens as the knob enters the last
+    // eight percent of travel. Check both directions after a long idle.
+    Knob automatic;
+    automatic.update(0, false, true, 22, t, true);
+    for (int direction : {1, 0}) {
+        const auto start = t + (direction ? 1s : 3s);
+        const auto second = std::chrono::duration_cast<Clock::duration>(1s);
+        for (int i = 0; i <= 15; ++i) {
+            automatic.update(float(direction), false, true, 22, start + second * i / 60, true);
+        }
+        check(std::abs(automatic.press.value - .7392f) < .002f, "Switch released a frame late");
+        automatic.update(float(direction), false, true, 22, start + 1s, true);
+    }
+
     for (bool toggle : {false, true}) {
         Knob knob;
         const float span = toggle ? 22.f : 139.f;
