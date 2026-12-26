@@ -122,6 +122,32 @@ void knobs() {
         automatic.update(float(direction), false, true, 22, start + 1s, true);
     }
 
+    Knob held;
+    held.update(0, true, true, 22, t, true);
+    held.update(.5f, true, true, 22, t + 1s, true, true);
+    check(std::abs(held.travel.value - .0676f) < .002f, "Drag jumped after an idle hold");
+    check(!held.update(.5f, true, true, 22, t + 2s, true, true), "Stationary drag kept animating");
+    check(held.travel.value == .5f && held.press.value == 1, "Held switch did not settle at the grab point");
+    held.update(1, false, true, 22, t + 2s, true);
+    check(held.travel.value == .5f, "Release jumped to the committed value");
+    check(!held.update(1, false, true, 22, t + 3s, false) && held.travel.value == 1, "Reduced switch motion");
+
+    for (float end : {0.f, 1.f}) {
+        Knob flick;
+        flick.update(1 - end, true, true, 22, t, true);
+        for (int i = 1; i <= 4; ++i) {
+            flick.update(std::lerp(1 - end, end, i / 4.f), true, true, 22, t + i * 16ms, true, true);
+        }
+        check(std::abs(flick.travel.velocity) > 1, "Flick lost momentum before release");
+        bool released = false;
+        for (int i = 4; i <= 30; ++i) {
+            flick.update(end, false, true, 22, t + i * 16ms, true);
+            if (flick.press.target == 0) { released = true; }
+            else { check(!released, "Spring overshoot pressed the lens a second time"); }
+        }
+        check(released, "Flick left the switch pressed");
+    }
+
     for (bool toggle : {false, true}) {
         Knob knob;
         const float span = toggle ? 22.f : 139.f;
@@ -144,6 +170,46 @@ void knobs() {
         check(!knob.update(0, false, toggle, span, t + 5s, false) && knob.travel.value == 0,
               "Reduced motion delayed a value");
     }
+}
+
+void switchDrag(Application& app, bool preview) {
+    using Kind = PointerEvent::Kind;
+    using Mouse = PointerEvent::Button;
+    auto stage = std::make_shared<Stage>(app, false);
+    stage->still = true;
+    ElementTree tree{std::make_shared<ui::PopupHost>(stage)};
+    render(app, tree, 800, 540, 96);
+    const auto r = stage->night->viewport_bounds();
+    const auto send = [&](Kind kind, float x, std::uint32_t ms) {
+        PointerEvent event{kind, {r.x + x, r.y + r.height / 2}, kind == Kind::move ? Mouse::none : Mouse::left};
+        event.timeMs = ms;
+        return tree.pointer(event);
+    };
+    const auto sample = [&](const wchar_t* file) {
+        return render(app, tree, 800, 540, 96, preview ? file : nullptr, false,
+                      D2D1_POINT_2U{UINT(r.x + 14), UINT(r.y + 25)});
+    };
+
+    check(send(Kind::down, 22, 0), "Night switch press");
+    const auto held = sample(L"SwitchHeld.png");
+    check(send(Kind::move, 34, 200) && send(Kind::move, 33, 250), "Night switch drag");
+    const auto middle = sample(L"SwitchHalf.png");
+    check(stage->night->drag_position() == .5f && !stage->night->checked(), "Preview did not track the thumb");
+    if (!app.appearance().highContrast) { check(held != middle, "Dragging did not repaint the switch"); }
+    check(send(Kind::move, 95, 500) && stage->night->drag_position() == 1, "Lost captured drag");
+    sample(L"SwitchEnd.png");
+    check(!stage->night->checked() && !stage->moving(), "Reduced motion delayed the drag or switched early");
+    check(send(Kind::up, 95, 650) && stage->night->checked(), "Release beyond the track did not switch on");
+    sample(L"SwitchOn.png");
+    send(Kind::down, 44, 700);
+    send(Kind::move, 24, 950);
+    check(tree.key({VK_ESCAPE, true}) && stage->night->checked() && !stage->night->drag_position(),
+          "Escape did not restore the committed switch");
+    send(Kind::down, 44, 1000);
+    send(Kind::move, 57, 1000);
+    send(Kind::move, 38, 1020);
+    send(Kind::up, 37, 1030);
+    check(!stage->night->checked(), "Short flick did not turn off night mode");
 }
 
 void menu(Application& app, bool preview) {
@@ -355,6 +421,7 @@ int main(int argc, char** argv) try {
     THROW_IF_FAILED(adapter->GetDesc(&desc));
     std::wcout << desc.Description << L'\n';
     knobs();
+    switchDrag(app, command == "--preview");
     menu(app, command == "--preview");
     keyboardMenu(app);
     gallery(app, command == "--preview");

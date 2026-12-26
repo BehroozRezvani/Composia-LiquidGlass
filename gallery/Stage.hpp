@@ -35,10 +35,12 @@ struct Swell {
 };
 
 struct Knob {
+    static constexpr float inset = 22;
     static constexpr float sliderUnit = .154f;
     Spring travel, press;
     float strain{};
-    bool update(float value, bool held, bool toggle, float span, Clock::time_point, bool animate);
+    bool update(float value, bool held, bool toggle, float span, Clock::time_point, bool animate,
+                bool dragging = false);
     glass::Lens lens(float x, float y, bool toggle) const;
 };
 

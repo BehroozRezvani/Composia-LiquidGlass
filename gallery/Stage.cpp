@@ -11,6 +11,7 @@ using Box = D2D1_RECT_F;
 using Ink = ID2D1Brush*;
 constexpr float barWidth = 460;
 constexpr float barHeight = 74;
+constexpr float switchWidth = 66;
 
 void place(Element& control, float x, float y, float width, float height) {
     control.set_preferred_size({width, height});
@@ -155,6 +156,7 @@ Stage::Stage(Application& app, bool opaque, TimeSource clock)
     dock_->add(lane);
     place(*lane, 104, 12, 183, 50);
     night = std::make_shared<ui::Toggle>(L"Night mode");
+    night->set_drag_travel(switchWidth - 2 * Knob::inset);
     night->set_tooltip(L"Night mode");
     night->set_renderer([this](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State state, const auto&) {
         track(draw, c, state, nightTrack_, night->checked() ? 1.f : 0.f);
@@ -165,7 +167,7 @@ Stage::Stage(Application& app, bool opaque, TimeSource clock)
         invalidate();
     });
     dock_->add(night);
-    place(*night, 316, 12, 66, 50);
+    place(*night, 316, 12, switchWidth, 50);
     dock_->add(next);
     place(*previous, 12, 12, 50, 50);
     place(*next, barWidth - 62, 12, 50, 50);

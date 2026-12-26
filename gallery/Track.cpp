@@ -5,17 +5,31 @@
 namespace vista {
 // Control physics adapted from liquid-glass. See THIRD_PARTY_NOTICES.md.
 // The Composia value and hit region never lag behind this visual spring.
-bool Knob::update(float value, bool held, bool toggle, float span, Clock::time_point now, bool animate) {
+bool Knob::update(float value, bool held, bool toggle, float span, Clock::time_point now, bool animate,
+                  bool dragging) {
     if (travel.last == Clock::time_point{}) {
         travel.value = travel.target = value;
         travel.last = now;
     }
     const float dt = std::chrono::duration<float>(now - travel.last).count();
-    const bool moving = toggle ? travel.to(value, now, animate, 15, .7f)
-                               : travel.to(value, now, animate, 30, 1);
+    // While grabbed, follow the latest sample without overshooting the finger.
+    // Releasing carries the velocity into the usual spring towards the chosen end.
+    bool moving;
+    if (dragging) {
+        // A stationary hold can go seconds without a paint. Only credit the
+        // new sample with one frame of motion when starting from rest.
+        if (travel.value == travel.target && travel.velocity == 0) {
+            travel.last = std::max(travel.last, now - std::chrono::milliseconds(16));
+        }
+        travel.target = value;
+        moving = travel.step(now, animate, 40, 1);
+    } else {
+        moving = toggle ? travel.to(value, now, animate, 15, .7f) : travel.to(value, now, animate, 30, 1);
+    }
     // A new spring target takes effect from this sample. Release at the
     // position we just reached so the next interval already shrinks the knob.
-    const bool crossing = toggle && animate && std::abs(travel.value - value) > .08f;
+    const float remaining = value > .5f ? value - travel.value : travel.value - value;
+    const bool crossing = toggle && !dragging && animate && remaining > .08f;
     const bool pressing = press.to(held || crossing ? 1.f : 0.f, now, animate);
     const float speed = travel.velocity * span / sliderUnit;
     const float stretch = std::clamp(speed * .00009f, -.04f, .04f);
@@ -49,12 +63,14 @@ void Stage::track(ScopedSurfaceDraw& draw, const ui::Control& control, ui::State
     const Element* frame = toggle ? &control : control.parent();
     const auto b = frame->bounds();
     const float w = b.width, h = b.height, y = h * .5f;
-    if (track.knob.update(position, state.pressed, toggle, w - 44, now_, animate_ && !solid_)) {
+    const auto drag = toggle ? night->drag_position() : std::nullopt;
+    if (track.knob.update(drag.value_or(position), state.pressed, toggle, w - 2 * Knob::inset, now_,
+                          animate_ && !solid_, drag.has_value())) {
         request(frame->viewport_bounds());
     }
     const auto& a = app_.appearance();
     const float displayed = track.knob.travel.value;
-    const float x = std::lerp(22.f, w - 22.f, displayed);
+    const float x = std::lerp(Knob::inset, w - Knob::inset, displayed);
     const D2D1_ROUNDED_RECT channel = toggle ? D2D1_ROUNDED_RECT{{9, y - 10, w - 9, y + 10}, 10, 10}
                                              : D2D1_ROUNDED_RECT{{20, y - 3, w - 20, y + 3}, 3, 3};
     const D2D1_ROUNDED_RECT filled =

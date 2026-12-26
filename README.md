@@ -19,18 +19,23 @@ ctest --test-dir out/build --output-on-failure
 ./out/build/vista.exe
 ```
 
-The build uses Composia 0.4 or fetches a tested revision. Pass `--warp` to
-exercise software rendering or `--opaque` to turn off transparency.
+Vista needs Composia 0.4 with draggable toggles (revision `ac448eb` or later).
+CMake uses an installed package or fetches the pinned revision. To use a
+local checkout instead, add `-DFETCHCONTENT_SOURCE_DIR_COMPOSIA=D:/path/to/Composia`
+to the configure command.
+
+Pass `--warp` to exercise software rendering or `--opaque` to turn off transparency.
 
 ## Controls
 
 Scroll with the mouse wheel or step between scenes with the arrows or Page Up
-and Page Down. Drag the sun slider to adjust brightness or use the moon
-switch for night mode. Choose Original, Amber, Glacial or Noir from the glass
-menu. The menu stretches out of the button as it opens. Escape cancels
-the selection. The round arrow resets the view. Tab
-moves between controls. Press M to cycle through Hybrid (the default),
-Frosted, Clear and Liquid.
+and Page Down. Drag the sun slider to adjust brightness. Click the moon switch
+for night mode, or hold and drag it. Flick toward either end to snap there.
+Escape cancels a drag.
+
+Choose Original, Amber, Glacial or Noir from the glass menu. Escape cancels
+the selection. The round arrow resets the view. Tab moves between controls.
+Press M to cycle through Hybrid (the default), Frosted, Clear and Liquid.
 
 ## Rendering
 

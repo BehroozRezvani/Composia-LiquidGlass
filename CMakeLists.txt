@@ -5,12 +5,14 @@ if(PROJECT_IS_TOP_LEVEL AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 if(NOT TARGET Composia::Controls)
-    find_package(Composia 0.4 CONFIG QUIET COMPONENTS Controls)
+    if(NOT FETCHCONTENT_SOURCE_DIR_COMPOSIA)
+        find_package(Composia 0.4 CONFIG QUIET COMPONENTS Controls)
+    endif()
     if(NOT TARGET Composia::UI)
         include(FetchContent)
         FetchContent_Declare(composia
             GIT_REPOSITORY https://github.com/BehroozRezvani/Composia.git
-            GIT_TAG c0cc037039e4a25ab414a8d75d3b6f2bd3847585
+            GIT_TAG ac448eb27aa4acdc1e3b3f2795c75f86d1698418
             GIT_SUBMODULES "")
         FetchContent_MakeAvailable(composia)
     endif()
