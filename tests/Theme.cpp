@@ -1,0 +1,555 @@
+#include "../src/Backdrop.hpp"
+#include <composia/LiquidGlass.hpp>
+#include "../src/Motion.hpp"
+#include <composia/Application.hpp>
+#include <composia/TextLayout.hpp>
+#include <composia/ScopedSurfaceDraw.hpp>
+#include <composia/TextBox.hpp>
+#include <composia/Picker.hpp>
+#include <composia/Progress.hpp>
+#include <composia/ElementWindow.hpp>
+#include <composia/Text.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <string_view>
+
+using namespace composia;
+namespace ui = composia::controls;
+using liquidglass::Theme;
+
+namespace {
+void require(bool condition, const char* message) {
+    if (!condition) { throw std::runtime_error(message); }
+}
+
+// Read a DIP position from the actual Composition atlas, including its BeginDraw offset.
+std::uint32_t pixel(Application& app, ElementTree& tree, float x, float y, UINT dpi = 96, UINT width = 1, UINT height = 1) {
+    using namespace winrt::Windows::Graphics::DirectX;
+    const auto& graphics = app.graphics();
+    auto surface = graphics.composition_device().CreateDrawingSurface({512, 512},
+        DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+    tree.update_layout();
+    ScopedSurfaceDraw draw{surface, graphics, dpi};
+    tree.paint(draw);
+    auto* dc = draw.context().get();
+    wil::com_ptr<ID2D1Bitmap1> copy;
+    const auto properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        dc->GetPixelFormat());
+    THROW_IF_FAILED(dc->CreateBitmap({width, height}, nullptr, 0, properties, copy.put()));
+    const auto offset = draw.update_offset();
+    const UINT32 left = offset.x + static_cast<UINT32>(x * dpi / 96);
+    const UINT32 top = offset.y + static_cast<UINT32>(y * dpi / 96);
+    const D2D1_RECT_U source{left, top, left + width, top + height};
+    // CopyFromRenderTarget requires an empty clip stack. Restore the surface clip before finish.
+    dc->PopAxisAlignedClip();
+    const HRESULT copied = copy->CopyFromRenderTarget(nullptr, dc, &source);
+    dc->PushAxisAlignedClip(draw.update_bounds(), D2D1_ANTIALIAS_MODE_ALIASED);
+    THROW_IF_FAILED(copied);
+    draw.finish();
+    D2D1_MAPPED_RECT data;
+    THROW_IF_FAILED(copy->Map(D2D1_MAP_OPTIONS_READ, &data));
+    // Larger patches let tests find ink without depending on a particular glyph rasterizer.
+    std::uint32_t color{};
+    for (UINT row = 0; row < height; ++row) {
+        for (UINT col = 0; col < width; ++col) {
+            auto* b = data.bits + row * data.pitch + 4 * col;
+            color = std::max(color, std::uint32_t((b[2] << 16) | (b[1] << 8) | b[0]));
+        }
+    }
+    THROW_IF_FAILED(copy->Unmap());
+    return color;
+}
+
+void motion() {
+    using namespace liquidglass::detail;
+    using namespace std::chrono_literals;
+    require(!Theme{Appearance{.animations = false}}.animations(), "Ignored the system motion preference");
+    Transition t;
+    Frame first{Time{}, true};
+    require(t.to(first, 0) == 0 && !first.moving, "An initial state started an animation");
+    require(t.to(first, 1) == 0 && first.moving, "The first frame skipped the starting state");
+    Frame mid{first.now + 40ms, true};
+    const auto value = t.to(mid, 1);
+    require(value > 0 && value < 1 && t.to(mid, 0) == value, "Reversing changed the displayed value");
+    Frame end{mid.now + 150ms, true};
+    require(t.to(end, 0) == 0 && !end.moving, "The transition did not finish");
+    t.to(end, 1);
+    Frame reduced{end.now + 5ms, false};
+    require(t.to(reduced, 1) == 1 && !reduced.moving, "Disabling animations left a transition running");
+}
+
+// Pump the desktop dispatcher until a renderer damages the tree. A missing tick
+// fails on the deadline, independent of the machine's frame rate.
+void next_frame(ElementTree& tree) {
+    const auto deadline = GetTickCount64() + 3000;
+    while (!tree.take_dirty_bounds()) {
+        require(GetTickCount64() < deadline, "An animation did not request another frame");
+        MsgWaitForMultipleObjectsEx(0, nullptr, 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+}
+
+void motion_lifetime() {
+    using liquidglass::detail::Motion;
+    auto target = std::make_shared<Element>();
+    ElementTree tree(target);
+    tree.set_viewport({50, 50});
+    (void)tree.take_dirty_bounds();
+    bool stale{};
+    for (int i = 0; i < 100; ++i) {
+        Motion abandoned{true};
+        abandoned.request([&] { stale = true; }, 1);
+    }
+    Motion reduced{false};
+    reduced.request([&] { stale = true; }, 1);
+    Motion live{true};
+    int paints{};
+    live.request([&] { stale = true; }, 500);
+    live.request([&] { ++paints; target->invalidate(); });
+    next_frame(tree);
+    require(!stale && paints == 1, "A cancelled or superseded repaint ran");
+}
+
+
+void tiles(Application& app) {
+    using namespace winrt::Windows::Graphics::DirectX;
+    liquidglass::detail::Backdrop backdrop{liquidglass::Material::hybrid, false};
+    std::array<liquidglass::detail::Backdrop::Tile, 6> tiles;
+    std::array<wil::com_ptr<ID2D1Bitmap1>, 6> originals;
+    auto& graphics = app.graphics();
+    auto surface = graphics.composition_device().CreateDrawingSurface({560, 360},
+        DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+    for (int pass = 0; pass < 2; ++pass) {
+        ScopedSurfaceDraw draw{surface, graphics, 120};
+        draw.clear_opaque(pass ? 0x003399 : 0x554433);
+        for (unsigned i = 0; i < tiles.size(); ++i) {
+            // Move through the capture margin to the opposite edge on the next paint.
+            const float width = 110 + 22.f * i;
+            const layout::Rect r{pass ? 448 - width : 105, 8 + i * 46.f, width, 44};
+            require(backdrop.draw(tiles[i], draw, {r, 16, 4}), "Glass unavailable on a drawing surface");
+            if (pass) {
+                require(originals[i].get() == backdrop.cached_source(), "Six controls thrashed the texture cache");
+            } else {
+                originals[i] = backdrop.cached_source();
+            }
+        }
+        draw.finish();
+    }
+}
+
+void variants(Application& app) {
+    const Theme look{Appearance{.animations = false}};
+    auto button = std::make_shared<ui::Button>(L"", [] {});
+    ElementTree actions(button);
+    actions.set_viewport({160, 48});
+    actions.set_background(0x203040);
+    look.apply(*button, liquidglass::ButtonStyle::plain);
+    require(pixel(app, actions, 24, 24) == 0x203040, "Plain button covered the backdrop");
+    look.apply(*button, liquidglass::ButtonStyle::accent);
+    require(pixel(app, actions, 24, 24) != 0x203040, "Missing accent button");
+
+    auto toggle = std::make_shared<ui::Toggle>(L"Night");
+    look.apply(*toggle, liquidglass::ToggleStyle::switchOnly);
+    ElementTree tree(toggle);
+    tree.set_viewport({66, 50});
+    tree.set_background(0x222222);
+    const auto before = pixel(app, tree, 22, 25);
+    toggle->set_checked(true);
+    require(pixel(app, tree, 22, 25) != before, "Switch did not move to its new position");
+    for (auto axis : {layout::Axis::vertical, layout::Axis::horizontal}) {
+        const bool vertical = axis == layout::Axis::vertical;
+        auto slider = std::make_shared<ui::Slider>(L"Range", 0, 100, 50, 1, 10, axis);
+        look.apply(*slider);
+        ElementTree range(slider);
+        range.set_background(0x202020);
+        range.set_viewport(vertical ? layout::Size{44, 180} : layout::Size{180, 44});
+        require(pixel(app, range, vertical ? 22 : 50, vertical ? 130 : 22) == look.tokens().accent,
+                "Missing range fill");
+        for (float end : {0.f, 179.f}) {
+            const layout::Point at = vertical ? layout::Point{22, end} : layout::Point{end, 22};
+            range.pointer({PointerEvent::Kind::down, at, PointerEvent::Button::left});
+            require(pixel(app, range, at.x, at.y) < 0x404040, "Pressed thumb clipped at the end stop");
+            range.pointer({PointerEvent::Kind::up, at, PointerEvent::Button::left});
+        }
+        auto splitter = std::make_shared<ui::Splitter>(L"Width", 0, 100, 50, axis);
+        look.apply(*splitter);
+        ElementTree divider(splitter);
+        divider.set_viewport({16, 16});
+        divider.set_background(0x202020);
+        require(pixel(app, divider, 6, 6, 96, 4, 4) != 0x202020, "Missing divider");
+    }
+}
+
+void controls_gallery(Application& app) {
+    for (bool dark : {false, true}) {
+        Theme look{Appearance{.dark = dark, .animations = false}};
+        auto content = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+        auto button = std::make_shared<ui::Button>(L"Save", [] {});
+        auto toggle = std::make_shared<ui::Toggle>(L"Night");
+        auto radio = std::make_shared<ui::RadioGroup>(L"Quality", std::vector<std::wstring>{L"Original", L"HD"}, 1);
+        auto slider = std::make_shared<ui::Slider>(L"Exposure", 0, 100, 50);
+        auto picker = std::make_shared<ui::Dropdown>(L"Look", ui::Items::strings({L"System", L"Light", L"Dark"}));
+        content->add(button);
+        content->add(toggle);
+        content->add(radio);
+        content->add(slider);
+        content->add(picker);
+        auto host = std::make_shared<ui::PopupHost>(content);
+        look.apply_tree(*host);
+        look.apply(*toggle, liquidglass::ToggleStyle::toggleSwitch);
+        ElementTree tree(host);
+        tree.set_viewport({240, 460});
+        tree.set_background(look.colors().window);
+        (void)pixel(app, tree, 18, 22);
+        require(radio->selected() == 1 && slider->tokens() == look.tokens(), "Tree styling lost control state");
+        const auto box = toggle->viewport_bounds();
+        const auto send = [&](PointerEvent::Kind kind, float x) {
+            tree.pointer({kind, {box.x + x, box.y + box.height / 2}, PointerEvent::Button::left});
+        };
+        send(PointerEvent::Kind::down, 22);
+        send(PointerEvent::Kind::move, 44);
+        require(toggle->drag_position() == 1 && !toggle->checked(), "Switch lost its drag preview");
+        (void)pixel(app, tree, 40, box.y + 22, 144);
+        send(PointerEvent::Kind::up, 44);
+        require(toggle->checked(), "Switch did not commit");
+        look.apply(*toggle);
+        send(PointerEvent::Kind::down, 22);
+        send(PointerEvent::Kind::move, 44);
+        require(!toggle->drag_position(), "Check box retained switch travel");
+        send(PointerEvent::Kind::up, 44);
+        picker->set_selected(0);
+        require(picker->open(), "Opening a hosted picker");
+        (void)pixel(app, tree, 100, 260);
+        tree.key({VK_DOWN, true});
+        tree.key({VK_ESCAPE, true});
+        require(!picker->expanded() && picker->selected() == 0, "Escape committed a menu preview");
+        app.graphics().recreate();
+        (void)pixel(app, tree, 100, 22);
+    }
+}
+
+// A sibling outside the button changes the reflection near its right edge.
+// Inspect the actual clipped window paint before Composition closes the atlas.
+struct Scene final : Element {
+    Scene() : Element(ElementLayout{ElementLayout::Kind::canvas}) {}
+    unsigned patch{0x1055dc}, rim{};
+    unsigned visits{};
+    D2D1_RECT_F update{};
+    void paint(ScopedSurfaceDraw& draw) override {
+        draw.context()->FillRectangle({0, 0, 600, 180}, draw.solid_brush(0x202020));
+        draw.context()->FillRectangle({150, 54, 208, 86}, draw.solid_brush(patch));
+    }
+    void paint_over(ScopedSurfaceDraw& draw) override {
+        const auto bounds = draw.update_bounds();
+        update = bounds;
+        if (bounds.left > 132 || bounds.right <= 132 || bounds.top > 70 || bounds.bottom <= 70) { return; }
+        auto* dc = draw.context().get();
+        float dpi, unused;
+        dc->GetDpi(&dpi, &unused);
+        const auto [x, y] = draw.update_offset();
+        const UINT left = x + UINT((132 - bounds.left) * dpi / 96);
+        const UINT top = y + UINT((70 - bounds.top) * dpi / 96);
+        wil::com_ptr<ID2D1Image> target;
+        dc->GetTarget(target.put());
+        wil::com_ptr<ID2D1Bitmap1> copy;
+        const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                    dc->GetPixelFormat());
+        THROW_IF_FAILED(dc->CreateBitmap({1, 1}, nullptr, 0, props, copy.put()));
+        const D2D1_RECT_U area{left, top, left + 1, top + 1};
+        THROW_IF_FAILED(dc->Flush());
+        THROW_IF_FAILED(copy->CopyFromBitmap(nullptr, target.query<ID2D1Bitmap1>().get(), &area));
+        D2D1_MAPPED_RECT data;
+        THROW_IF_FAILED(copy->Map(D2D1_MAP_OPTIONS_READ, &data));
+        rim = *reinterpret_cast<const unsigned*>(data.bits);
+        THROW_IF_FAILED(copy->Unmap());
+        ++visits;
+    }
+};
+
+void embedded(Application& app) {
+    const Theme theme{Appearance{.animations = false}};
+    if (!theme.transparent()) { return; }
+    auto root = std::make_shared<Scene>();
+    auto source = ui::Items::strings({L"Row"});
+    source.content = [&](std::size_t) {
+        auto item = std::make_shared<ui::Button>(L"Details", [] {});
+        theme.apply(*item);
+        return item;
+    };
+    auto list = std::make_shared<ui::List>(L"Files", std::move(source), 60, 60);
+    list->set_preferred_size({140, 60});
+    list->set_offset({30, 30});
+    root->add(list);
+    ElementWindow window(app, L"Row backdrop", 600, 180, root);
+    theme.apply(window);
+    window.show(SW_SHOWNOACTIVATE);
+    UpdateWindow(window.hwnd());
+    window.invalidate({180, 50, 6, 6});
+    UpdateWindow(window.hwnd());
+    window.rethrow_callback_error();
+    require(root->update.left < 30 && root->update.right > 220, "Missed a lens in a realized list row");
+    list->set_items(ui::Items::strings({L"Plain"}));
+    window.invalidate();
+    UpdateWindow(window.hwnd());
+    window.invalidate({180, 50, 6, 6});
+    UpdateWindow(window.hwnd());
+    window.rethrow_callback_error();
+    require(root->update.left > 170, "Recycled row still expanded damage");
+
+    auto editor = std::make_shared<TextBox>(TextBox::Options{.name = L"Filter"});
+    ui::AutoSuggest suggestions(window, editor, [](std::wstring, ui::AutoSuggest::Reply send) { send({L"London"}); });
+    theme.apply(suggestions);
+    require(suggestions.popup().tokens().background == theme.colors().menu, "Suggestion menu did not inherit style");
+}
+
+void reflections(Application& app) {
+    auto scene = std::make_shared<Scene>();
+    auto lens = std::make_shared<ui::Button>(L"", [] {});
+    lens->set_offset({60, 40});
+    lens->set_preferred_size({80, 60});
+    scene->add(lens);
+    auto second = std::make_shared<ui::Button>(L"", [] {});
+    second->set_offset({225, 40});
+    second->set_preferred_size({80, 60});
+    scene->add(second);
+    ElementWindow window(app, L"Live backdrop", 600, 180, scene);
+    const Theme theme{Appearance{.animations = false}, liquidglass::Material::clear};
+    theme.apply(window);
+    window.show(SW_SHOWNOACTIVATE);
+    auto paint = [&] {
+        UpdateWindow(window.hwnd());
+        window.rethrow_callback_error();
+    };
+    paint();
+    window.invalidate({25, 65, 4, 4});
+    paint();
+    if (theme.transparent()) {
+        require(scene->update.right >= 390 && scene->update.right < 550, "Incorrect chain of affected lenses");
+    } else {
+        std::cout << "Windows transparency disabled, checking opaque fallback\n";
+    }
+    const auto before = scene->rim;
+    scene->patch = 0xfa3b16;
+    window.invalidate({150, 54, 58, 32});
+    paint();
+    const auto changed = scene->rim;
+    window.invalidate();
+    paint();
+    require(changed == scene->rim, "Partial update left a seam in the reflection");
+    if (theme.transparent()) { require(before != changed, "Neighbouring color change left a stale reflection"); }
+    const auto visits = scene->visits;
+    window.invalidate({510, 40, 4, 4});
+    paint();
+    require(scene->visits == visits, "Unrelated damage reached the lens");
+
+    Theme{Appearance{}, liquidglass::Material::opaque}.apply(window);
+    window.invalidate();
+    paint();
+    const auto opaque = scene->visits;
+    window.invalidate({150, 54, 58, 32});
+    paint();
+    require(scene->visits == opaque, "Changing to opaque left a damage expander installed");
+}
+
+void progress(Application& app) {
+    auto bar = std::make_shared<ui::Progress>(L"Copy", 20, 80, 50);
+    ElementTree tree(bar);
+    tree.set_viewport({100, 12});
+    const Theme look{Appearance{.animations = false}};
+    look.apply(*bar);
+    require(pixel(app, tree, 25, 6) == look.tokens().accent &&
+            pixel(app, tree, 70, 6) == look.colors().track &&
+            pixel(app, tree, 98, 6) == look.tokens().accent, "Progress track or stop indicator");
+    tree.set_viewport({40, 40});
+    look.apply(*bar, liquidglass::ProgressStyle::ring);
+    require(pixel(app, tree, 38, 20) == look.tokens().accent &&
+            pixel(app, tree, 2, 20) != look.tokens().accent, "Ring range or direction");
+    bar->set_value(std::nullopt);
+    require(pixel(app, tree, 20, 20) == look.tokens().accent, "Stationary busy cue");
+    for (auto style : {liquidglass::ProgressStyle::bar, liquidglass::ProgressStyle::ring}) {
+        Theme{Appearance{}}.apply(*bar, style);
+        (void)tree.take_dirty_bounds();
+        pixel(app, tree, 20, 2);
+        next_frame(tree);
+    }
+    bar->set_value(20);
+    require(pixel(app, tree, 20, 2) != look.tokens().accent, "Busy motion ran into an empty ring");
+}
+
+void editing(Application& app) {
+    TextBox::Options options{.name = L"Name", .maxLength = 16, .placeholder = L"Type a name"};
+    auto box = std::make_shared<TextBox>(options, L"London");
+    box->select(1, 3);
+    const Theme theme{Appearance{.dark = true}};
+    theme.apply(*box);
+    require(box->text() == L"London" && box->selection().start == 1 && box->selection().end == 3 &&
+            box->options().maxLength == 16, "Styling replaced the editor state");
+    ElementTree tree(box);
+    tree.set_viewport({200, 72});
+    tree.focus(box.get());
+    require(pixel(app, tree, 100, 8) == theme.tokens().accent &&
+            pixel(app, tree, 100, 63) == theme.tokens().accent, "The focus outline is missing");
+    box->set_enabled(false);
+    require(pixel(app, tree, 100, 63) == theme.tokens().disabled, "Disabled outline");
+    box->set_text(L"");
+    require(box->options().placeholder == options.placeholder && box->text().empty(), "Hint became a value");
+}
+void scrollbars(Application& app) {
+    const auto pump = [](int delay) {
+        auto clock = std::make_shared<Element>();
+        ElementTree signals(clock);
+        signals.set_viewport({1, 1});
+        (void)signals.take_dirty_bounds();
+        liquidglass::detail::Motion wake{true};
+        wake.request([&] { clock->invalidate(); }, delay);
+        next_frame(signals);
+    };
+    for (auto axis : {layout::Axis::vertical, layout::Axis::horizontal}) {
+        const bool vertical = axis == layout::Axis::vertical;
+        auto view = std::make_shared<ui::ScrollView>(L"Files", axis, 100);
+        auto content = std::make_shared<Element>();
+        content->set_preferred_size({400, 400});
+        view->set_content(content);
+        Theme{Appearance{}}.apply(*view);
+        ElementTree tree(view);
+        tree.set_background(0xffffff);
+        tree.set_viewport({100, 100});
+        auto thumb = [&](float across) { return pixel(app, tree, vertical ? across : 10, vertical ? 10 : across); };
+        require(thumb(97) == 0xffffff, "An idle scrollbar stayed visible");
+        tree.pointer({PointerEvent::Kind::move, vertical ? layout::Point{96, 10} : layout::Point{10, 96}});
+        (void)tree.take_dirty_bounds();
+        require(thumb(94) == 0xffffff, "The scrollbar expanded in a single frame");
+        const auto deadline = GetTickCount64() + 3000;
+        do {
+            next_frame(tree);
+            require(GetTickCount64() < deadline, "Scrollbar did not expand");
+        } while (thumb(94) == 0xffffff);
+        if (vertical) {
+            // Hold the pointer still longer than the hide delay, without any paints.
+            Theme{Appearance{}}.apply(*view);
+            require(thumb(97) != 0xffffff, "The hovered scrollbar disappeared");
+            pump(950);
+            tree.pointer_leave();
+            thumb(97);
+            pump(250);
+            require(thumb(97) != 0xffffff, "The fade started before the hold after leaving");
+            const auto limit = GetTickCount64() + 3000;
+            do {
+                next_frame(tree);
+                require(GetTickCount64() < limit, "The idle scrollbar did not fade");
+            } while (thumb(97) != 0xffffff);
+            // An eight-bit pixel can round to white before the curve reaches zero.
+            // Finish the transition, then verify a settled paint asks for no more frames.
+            pump(liquidglass::detail::fast);
+            require(thumb(97) == 0xffffff, "The scrollbar returned without input");
+            (void)tree.take_dirty_bounds();
+            pump(64);
+            require(!tree.take_dirty_bounds(), "An idle scrollbar kept scheduling repaint");
+        }
+        tree.pointer_leave();
+        Theme{Appearance{.animations = false}}.apply(*view);
+        require(thumb(94) == 0xffffff && thumb(97) != 0xffffff, "Reduced motion hid the thin scrollbar");
+    }
+}
+
+void rows(Application& app) {
+    const Theme theme{Appearance{.animations = false}};
+    auto list = std::make_shared<ui::List>(L"Cities",
+        ui::Items{10000, [](std::size_t i) { return std::to_wstring(i); }}, 48, 144);
+    list->select(0);
+    theme.apply(*list);
+    ElementTree tree(list);
+    tree.set_viewport({240, 144});
+    tree.set_background(theme.colors().window);
+    require(pixel(app, tree, 120, 24) == theme.colors().selection &&
+            list->realized_count() < 10, "Selection fill or virtualization");
+    list->set_items(ui::Items::strings({L"London", L"Prague"}));
+    list->select(1);
+    require(pixel(app, tree, 120, 72) == theme.colors().selection, "Selection after replacing rows");
+    Theme{Appearance{.highContrast = true,
+        .colors = {.window = 0x111111, .windowText = 0xffffff, .buttonFace = 0xffffff, .buttonText = 0}}}.apply(*list);
+    tree.set_background(0x111111);
+    require(pixel(app, tree, 16, 6, 96, 100, 36) > 0xaaaaaa, "Contrast list label on the window surface");
+    theme.apply(*list);
+    app.graphics().recreate();
+    require(pixel(app, tree, 120, 72) == theme.colors().selection, "Selection after device loss");
+}
+
+void window_theme(Application& app) {
+    auto panel = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    auto title = std::make_shared<Text>(L"Glass", Text::Style{.wrap = true});
+    auto button = std::make_shared<ui::Button>(L"Apply", [] {});
+    panel->add(title);
+    panel->add(button);
+    ElementWindow window(app, L"Theme", 260, 140, panel);
+    Theme theme{Appearance{.dark = true, .textScale = 1.25f}};
+    theme.apply(window);
+    require(button->tokens() == theme.tokens() && title->style().fontSize == 20, "Tree styling");
+    theme.apply(*title, liquidglass::TextStyle::headline);
+    require(title->style().fontSize == 40 && title->style().wrap &&
+            title->style().foreground == theme.colors().text, "Headline or application wrapping");
+    Theme{Appearance{.highContrast = true, .colors = {.windowText = 0x258799}}}.apply(window);
+    require(title->style().foreground == 0x258799, "High contrast text");
+}
+void desktop(Application& app) {
+    const Theme theme{Appearance{}};
+    auto panel = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+    auto field = std::make_shared<ui::Dropdown>(L"Theme", ui::Items::strings({L"Light", L"Dark", L"System"}));
+    field->set_preferred_size({160, 64});
+    field->set_offset({20, 32});
+    field->set_selected(1);
+    panel->add(field);
+    ElementWindow window(app, L"Glass menus", 260, 300, panel);
+    theme.apply(window);
+    window.show(SW_SHOWNORMAL);
+    UpdateWindow(window.hwnd());
+    for (bool enabled : {true, false}) {
+        Theme{Appearance{.animations = enabled}}.apply(*field);
+        require(window.focus_element(*field) && field->open(), "Opening a detached popup");
+        auto* popup = field->popup_window();
+        require(popup && popup->is_open() && field->focused(), "Popup lost keyboard ownership");
+        const auto list = field->popup().viewport_bounds();
+        require(std::abs(list.width - 160) <= 1 && std::abs(list.height - 108) <= 1, "Detached list geometry");
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_DOWN, 0);
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_ESCAPE, 0);
+        require(!field->expanded() && field->selected() == 1, "Escape accepted an uncommitted selection");
+    }
+    ui::ContextMenu menu(L"Commands", ui::Items::strings({L"Copy", L"Paste"}), 48);
+    theme.apply(menu);
+    require(menu.show(window, {20, 80}) && menu.list().tokens().background == theme.colors().menu,
+            "Menu did not inherit the popup surface");
+    menu.close();
+}
+}
+
+int main(int argc, char** argv) try {
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+    Application app{mode == "--warp" || mode == "--desktop-warp"};
+    if (mode.starts_with("--desktop")) {
+        reflections(app);
+        embedded(app);
+        desktop(app);
+    } else {
+        motion();
+        motion_lifetime();
+        tiles(app);
+        variants(app);
+        scrollbars(app);
+        controls_gallery(app);
+        progress(app);
+        editing(app);
+        rows(app);
+        window_theme(app);
+    }
+    app.close();
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

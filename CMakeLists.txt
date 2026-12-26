@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ComposiaGlass VERSION 0.1.0 LANGUAGES CXX)
+project(ComposiaLiquidGlass VERSION 0.1.0 LANGUAGES CXX)
 
 if(PROJECT_IS_TOP_LEVEL AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -12,7 +12,7 @@ if(NOT TARGET Composia::Controls)
         include(FetchContent)
         FetchContent_Declare(composia
             GIT_REPOSITORY https://github.com/BehroozRezvani/Composia.git
-            GIT_TAG ac448eb27aa4acdc1e3b3f2795c75f86d1698418
+            GIT_TAG 259a9cdc3fb835cdbee53fe36611e528fcc945ec
             GIT_SUBMODULES "")
         FetchContent_MakeAvailable(composia)
     endif()
@@ -31,16 +31,27 @@ endfunction()
 glass_shader(vertex vs_5_0)
 glass_shader(lens ps_5_0)
 
-add_library(glass STATIC src/Glass.cpp src/Physics.cpp vertex.h lens.h)
-target_include_directories(glass PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" PUBLIC src)
-target_link_libraries(glass PUBLIC Composia::Controls)
-target_compile_options(glass PRIVATE /W4 /utf-8)
+include(GNUInstallDirs)
+add_library(ComposiaLiquidGlass STATIC
+    src/Glass.cpp src/Physics.cpp vertex.h lens.h
+    src/Backdrop.cpp src/Theme.cpp src/Drawing.cpp src/Motion.cpp
+    src/Button.cpp src/Choice.cpp src/Range.cpp src/Tracks.cpp
+    src/Progress.cpp src/TextBox.cpp src/List.cpp src/Picker.cpp src/Window.cpp)
+add_library(Composia::LiquidGlass ALIAS ComposiaLiquidGlass)
+set_target_properties(ComposiaLiquidGlass PROPERTIES EXPORT_NAME LiquidGlass DEBUG_POSTFIX d)
+target_include_directories(ComposiaLiquidGlass
+    PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+           $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_compile_features(ComposiaLiquidGlass PUBLIC cxx_std_23)
+target_link_libraries(ComposiaLiquidGlass PUBLIC Composia::Controls PRIVATE dxguid dwmapi)
+target_compile_options(ComposiaLiquidGlass PRIVATE /W4 /utf-8)
 
 option(GLASS_GALLERY "Build the Vista prototype" ${PROJECT_IS_TOP_LEVEL})
 if(GLASS_GALLERY)
     add_library(landscapes STATIC gallery/Stage.cpp gallery/Menu.cpp gallery/Landscape.cpp gallery/Track.cpp)
-    target_link_libraries(landscapes PUBLIC glass PRIVATE dxguid)
-    target_include_directories(landscapes PUBLIC gallery)
+    target_link_libraries(landscapes PUBLIC Composia::LiquidGlass PRIVATE dxguid)
+    target_include_directories(landscapes PUBLIC gallery src)
     target_compile_options(landscapes PRIVATE /W4)
     add_executable(vista WIN32 gallery/main.cpp ${COMPOSIA_MANIFEST})
     target_link_libraries(vista PRIVATE landscapes)
@@ -49,8 +60,19 @@ endif()
 option(GLASS_TESTS "Test the glass renderer" ${PROJECT_IS_TOP_LEVEL})
 if(GLASS_TESTS)
     enable_testing()
+    add_executable(theme-tests tests/Theme.cpp ${COMPOSIA_MANIFEST})
+    target_link_libraries(theme-tests PRIVATE Composia::LiquidGlass)
+    add_test(NAME theme COMMAND theme-tests)
+    add_test(NAME theme-warp COMMAND theme-tests --warp)
+    option(GLASS_DESKTOP_TESTS "Test partial paints and popups on an isolated desktop" OFF)
+    if(GLASS_DESKTOP_TESTS)
+        add_test(NAME theme-desktop COMMAND theme-tests --desktop)
+        add_test(NAME theme-desktop-warp COMMAND theme-tests --desktop-warp)
+        set_tests_properties(theme-desktop theme-desktop-warp PROPERTIES LABELS desktop RUN_SERIAL TRUE)
+    endif()
     add_executable(glass-tests tests/Glass.cpp ${COMPOSIA_MANIFEST})
-    target_link_libraries(glass-tests PRIVATE glass)
+    target_link_libraries(glass-tests PRIVATE Composia::LiquidGlass)
+    target_include_directories(glass-tests PRIVATE src)
     target_compile_options(glass-tests PRIVATE /W4)
     add_test(NAME glass COMMAND glass-tests)
     add_test(NAME glass-warp COMMAND glass-tests --warp)

@@ -1,5 +1,9 @@
 # Third-party notices
 
+The theme adapts text layout, motion scheduling, row and editor painting,
+and control tests from [Composia Material 3](https://github.com/BehroozRezvani/Composia-Material3/tree/c8ea385)
+under the same [MIT license](LICENSE), copyright (c) 2026 BehroozRezvani.
+
 The Vista renderer adapts the glass materials and lighting from
 [liquid-glass](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9/src/components/liquid-glass)
 (engine.ts, glass-layer.tsx, glass-surface.tsx and glass-popup.tsx).
