@@ -1,5 +1,6 @@
 #include "Glass.hpp"
 #include <composia/Application.hpp>
+#include <composia/ScopedSurfaceDraw.hpp>
 #include <iostream>
 
 using namespace composia;
@@ -23,6 +24,41 @@ Pixel pixel(GraphicsDevice& graphics, const Layer& layer, UINT x, UINT y) {
     const auto value = *reinterpret_cast<const Pixel*>(data.bits);
     THROW_IF_FAILED(copy->Unmap());
     return value;
+}
+
+void capture(GraphicsDevice& graphics) {
+    using namespace winrt::Windows::Graphics::DirectX;
+    Renderer renderer;
+    Layer source, output;
+    for (UINT dpi : {96u, 144u}) {
+        auto surface = graphics.composition_device().CreateDrawingSurface({240, 160},
+            DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+        {
+            ScopedSurfaceDraw first{surface, graphics, dpi};
+            first.clear_opaque(0x191919);
+            first.finish();
+        }
+        ScopedSurfaceDraw draw{surface, graphics, dpi, RECT{32, 20, 152, 110}};
+        draw.clear_opaque(0x1055dc);
+        auto* dc = draw.context().get();
+        // Leave both the surface clip and the control clip in place.
+        dc->PushAxisAlignedClip({30, 28, 66, 60}, D2D1_ANTIALIAS_MODE_ALIASED);
+        auto pop = wil::scope_exit([&] { dc->PopAxisAlignedClip(); });
+        const auto [x, y] = draw.update_offset();
+        check(renderer.capture(source, *dc, {UINT(x), UINT(y), UINT(x + 120), UINT(y + 90)}),
+              "Could not sample a clipped composition surface");
+        Lens spec{{0, 0, 72, 56}, 20};
+        spec.blur = 20; // Force a mip above level zero.
+        renderer.refract(output, source, spec);
+        dc->DrawBitmap(output.bitmap(), {26, 24, 98, 80});
+        pop.release();
+        dc->PopAxisAlignedClip();
+        draw.finish();
+        const auto color = pixel(graphics, source, 5, 5);
+        check(color.r == 0x10 && color.g == 0x55 && color.b == 0xdc, "Sample used a stale atlas origin");
+        check(pixel(graphics, output, 36, 28).b > 140, "Sample failed to reach the shader");
+        graphics.recreate();
+    }
 }
 
 void materials(GraphicsDevice& graphics) {
@@ -250,6 +286,7 @@ void optics(GraphicsDevice& graphics) {
 
 int main(int argc, char** argv) try {
     Application app{argc == 2 && std::string_view(argv[1]) == "--warp"};
+    capture(app.graphics());
     optics(app.graphics());
     materials(app.graphics());
     panelBend(app.graphics());

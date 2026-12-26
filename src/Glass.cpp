@@ -16,9 +16,16 @@ static_assert(sizeof(Constants) == 144);
 }
 
 void Renderer::initialize() {
-    if (generation_ == device_.generation()) { return; }
-    auto* d3d = device_.d3d_device().get();
-    THROW_IF_FAILED(device_.d2d_device()->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, canvas_.put()));
+    if (device_ && d3d_.get() != device_->d3d_device().get()) {
+        bind(device_->d2d_device().get(), device_->d3d_device().get());
+    }
+}
+
+void Renderer::bind(ID2D1Device* owner, ID3D11Device5* d3d) {
+    // A failed rebind must not leave a partially replaced set of shaders usable.
+    owner_.reset();
+    d3d_.reset();
+    THROW_IF_FAILED(owner->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, canvas_.put()));
     THROW_IF_FAILED(d3d->CreateDeferredContext(0, commands_.put()));
     THROW_IF_FAILED(d3d->CreateVertexShader(vertexCode, sizeof(vertexCode), nullptr, vertex_.put()));
     THROW_IF_FAILED(d3d->CreatePixelShader(lensCode, sizeof(lensCode), nullptr, lens_.put()));
@@ -26,16 +33,45 @@ void Renderer::initialize() {
     THROW_IF_FAILED(d3d->CreateSamplerState(&clamp, sampler_.put()));
     CD3D11_BUFFER_DESC buffer{sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER};
     THROW_IF_FAILED(d3d->CreateBuffer(&buffer, nullptr, constants_.put()));
-    generation_ = device_.generation();
+    d3d->GetImmediateContext(immediate_.put());
+    owner_ = owner;
+    d3d_ = d3d;
+}
+
+bool Renderer::capture(Layer& layer, ID2D1DeviceContext& dc, D2D1_RECT_U pixels) {
+    wil::com_ptr<ID2D1Image> image;
+    dc.GetTarget(image.put());
+    auto bitmap = image.try_query<ID2D1Bitmap1>();
+    if (!bitmap || bitmap->GetPixelFormat().format != DXGI_FORMAT_B8G8R8A8_UNORM) { return false; }
+    wil::com_ptr<ID2D1Device> owner;
+    dc.GetDevice(owner.put());
+    if (owner.get() != owner_.get()) {
+        wil::com_ptr<IDXGIDevice> dxgi;
+        THROW_IF_FAILED(owner.query<ID2D1Device2>()->GetDxgiDevice(dxgi.put()));
+        bind(owner.get(), dxgi.query<ID3D11Device5>().get());
+    }
+    float dpi, unused;
+    dc.GetDpi(&dpi, &unused);
+    allocate(layer, pixels.right - pixels.left, pixels.bottom - pixels.top, dpi / 96, true);
+    // Flush preceding siblings, retaining the element and atlas clips. The
+    // bitmap copy stays on the GPU and never samples the destination lens.
+    THROW_IF_FAILED(dc.Flush());
+    THROW_IF_FAILED(layer.bitmap_->CopyFromBitmap(nullptr, bitmap.get(), &pixels));
+    immediate_->GenerateMips(layer.view_.get());
+    return true;
 }
 
 void Renderer::prepare(Layer& layer, layout::Size size, float scale, bool mipmaps) {
     initialize();
+    THROW_HR_IF(E_NOT_VALID_STATE, !d3d_);
     const float w = std::ceil(size.width * scale), h = std::ceil(size.height * scale);
     THROW_HR_IF(E_INVALIDARG, !(scale > 0 && w > 0 && h > 0 &&
         w <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION && h <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION));
-    const auto width = static_cast<UINT>(w), height = static_cast<UINT>(h);
-    auto* d3d = device_.d3d_device().get();
+    allocate(layer, static_cast<UINT>(w), static_cast<UINT>(h), scale, mipmaps);
+}
+
+void Renderer::allocate(Layer& layer, UINT width, UINT height, float scale, bool mipmaps) {
+    auto* d3d = d3d_.get();
     if (layer.bitmap_ && layer.device_ == d3d && layer.mipmaps_ == mipmaps) {
         const auto pixels = layer.bitmap_->GetPixelSize();
         float dpi, unused;
@@ -74,11 +110,12 @@ void Renderer::paint(Layer& layer, layout::Size size, float scale,
     paint(*canvas_.get());
     cancel.release();
     THROW_IF_FAILED(canvas_->EndDraw());
-    if (mipmaps) { device_.d3d_context()->GenerateMips(layer.view_.get()); }
+    if (mipmaps) { immediate_->GenerateMips(layer.view_.get()); }
 }
 
 void Renderer::refract(Layer& output, const Layer& source, Lens lens) {
-    THROW_HR_IF(E_INVALIDARG, &output == &source || !source.bitmap_ || source.device_ != device_.d3d_device().get());
+    initialize();
+    THROW_HR_IF(E_INVALIDARG, &output == &source || !source.bitmap_ || source.device_ != d3d_.get());
     float dpi, unused;
     source.bitmap_->GetDpi(&dpi, &unused);
     const auto size = source.bitmap_->GetSize();
@@ -102,7 +139,7 @@ void Renderer::refract(Layer& output, const Layer& source, Lens lens) {
     context->Draw(3, 0);
     wil::com_ptr<ID3D11CommandList> pass;
     THROW_IF_FAILED(context->FinishCommandList(FALSE, pass.put()));
-    device_.d3d_context()->ExecuteCommandList(pass.get(), TRUE);
+    immediate_->ExecuteCommandList(pass.get(), TRUE);
 }
 
 } // namespace glass

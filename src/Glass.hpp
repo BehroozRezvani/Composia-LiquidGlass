@@ -59,7 +59,13 @@ class Renderer {
 public:
     // UI thread only. The graphics device outlives this renderer. Redraw the
     // backdrop on device replacement before using it as the input to a lens.
-    explicit Renderer(composia::GraphicsDevice& device) : device_(device) {}
+    explicit Renderer(composia::GraphicsDevice& device) : device_(&device) {}
+    // A theme can outlive a window. Bind to the current draw's device on capture.
+    Renderer() = default;
+    // During a draw, copy opaque pixels already painted outside any open layer.
+    // Include the atlas offset in pixels. Unsupported targets return false without
+    // changing the image. Recapture after device replacement before refracting.
+    bool capture(Layer&, ID2D1DeviceContext&, D2D1_RECT_U pixels);
     // Supply an opaque image for refraction. Leave the drawing state balanced
     // and do not nest paints. The transform and DPI reset before every paint.
     // Build a shared mip chain for glass. Skip it for artwork used only by Direct2D.
@@ -69,14 +75,18 @@ public:
 private:
     void prepare(Layer&, composia::layout::Size, float scale, bool mipmaps);
     void initialize();
-    composia::GraphicsDevice& device_;
+    void bind(ID2D1Device*, ID3D11Device5*);
+    void allocate(Layer&, UINT width, UINT height, float scale, bool mipmaps);
+    composia::GraphicsDevice* device_{};
+    wil::com_ptr<ID2D1Device> owner_;
+    wil::com_ptr<ID3D11Device5> d3d_;
+    wil::com_ptr<ID3D11DeviceContext> immediate_;
     wil::com_ptr<ID2D1DeviceContext> canvas_;
     wil::com_ptr<ID3D11DeviceContext> commands_;
     wil::com_ptr<ID3D11VertexShader> vertex_;
     wil::com_ptr<ID3D11PixelShader> lens_;
     wil::com_ptr<ID3D11SamplerState> sampler_;
     wil::com_ptr<ID3D11Buffer> constants_;
-    std::uint64_t generation_{};
 };
 
 } // namespace glass
