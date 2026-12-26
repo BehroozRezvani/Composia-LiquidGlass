@@ -31,7 +31,7 @@ endfunction()
 glass_shader(vertex vs_5_0)
 glass_shader(lens ps_5_0)
 
-add_library(glass STATIC src/Glass.cpp vertex.h lens.h)
+add_library(glass STATIC src/Glass.cpp src/Physics.cpp vertex.h lens.h)
 target_include_directories(glass PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" PUBLIC src)
 target_link_libraries(glass PUBLIC Composia::Controls)
 target_compile_options(glass PRIVATE /W4 /utf-8)

@@ -48,66 +48,6 @@ bool effects() noexcept {
 }
 }
 
-// Adapted from liquid-glass controls/glass/physics.ts. See THIRD_PARTY_NOTICES.md.
-bool Spring::step(Clock::time_point now, bool animate, float omega, float damping) {
-    const float dt = std::max(0.f, std::chrono::duration<float>(now - last).count());
-    last = now;
-    if (!animate) {
-        value = target;
-        velocity = 0;
-        return false;
-    }
-    return advance(dt, omega, damping);
-}
-
-bool Spring::advance(float dt, float omega, float damping) {
-    const float x = value - target;
-    if (damping >= .9995f) {
-        const float b = velocity + omega * x, decay = std::exp(-omega * dt);
-        value = target + (x + b * dt) * decay;
-        velocity = (velocity - omega * b * dt) * decay;
-    } else {
-        const float rate = omega * damping;
-        const float frequency = omega * std::sqrt(1 - damping * damping);
-        const float c = std::cos(frequency * dt), s = std::sin(frequency * dt), decay = std::exp(-rate * dt);
-        const float v = (velocity + rate * x) / frequency;
-        value = target + decay * (x * c + v * s);
-        velocity = decay * (frequency * (v * c - x * s) - rate * (x * c + v * s));
-    }
-    if (std::abs(value - target) < .0005f && std::abs(velocity) < .005f) {
-        value = target;
-        velocity = 0;
-        return false;
-    }
-    return true;
-}
-
-bool Spring::to(float goal, Clock::time_point now, bool animate, float omega, float damping) {
-    if (goal != target) {
-        step(now, animate, omega, damping);
-        target = goal;
-    }
-    return step(now, animate, omega, damping);
-}
-
-bool Swell::update(bool hover, bool down, Clock::time_point now, bool animate, Point at) {
-    if (down && press.target == 0) { contact = at; }
-    const float goal = hover || down ? 1.f : 0.f;
-    const bool x = width.to(goal, now, animate, 17, .42f);
-    const bool y = height.to(goal, now, animate, 12, .34f);
-    const bool pressed = press.to(down ? 1.f : 0.f, now, animate);
-    if (!down && !pressed) { contact = {}; }
-    return x || y || pressed;
-}
-
-Point Swell::expansion(Size face) const {
-    // Each side grows by 8% of the height on hover. Press adds up to
-    // another 8% to the whole button, capped at six DIPs per side.
-    const float grow = face.height * .08f;
-    const float scale = std::min(.04f, 6 / std::max(1.f, face.width)) * std::clamp(press.value, -.12f, 1.15f);
-    return {grow * width.value + face.width * scale, grow * height.value + face.height * scale};
-}
-
 Stage::Stage(Application& app, bool opaque, TimeSource clock)
     : Element({.kind = ElementLayout::Kind::canvas}), app_(app), clock_(std::move(clock)),
       glass_(app.graphics()), opaque_(opaque),
