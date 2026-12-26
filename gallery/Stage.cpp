@@ -99,8 +99,12 @@ bool Swell::update(bool hover, bool down, Clock::time_point now, bool animate, P
     return x || y || pressed;
 }
 
-Point Swell::expansion() const {
-    return {1.3f * width.value + 1.5f * press.value, 1.3f * height.value + 1.5f * press.value};
+Point Swell::expansion(Size face) const {
+    // Each side grows by 8% of the height on hover. Press adds up to
+    // another 8% to the whole button, capped at six DIPs per side.
+    const float grow = face.height * .08f;
+    const float scale = std::min(.04f, 6 / std::max(1.f, face.width)) * std::clamp(press.value, -.12f, 1.15f);
+    return {grow * width.value + face.width * scale, grow * height.value + face.height * scale};
 }
 
 Stage::Stage(Application& app, bool opaque, TimeSource clock)
@@ -192,11 +196,6 @@ void Stage::makeFilter() {
             const auto [x, y, w, h] = c.bounds();
             const auto& a = app_.appearance();
             const bool open = filter->expanded();
-            if (!joining_) {
-                plate(draw, trigger_, {w, h}, h / 2, .38f, filterSwell_);
-            } else if (open) {
-                menuSlice(draw, c.viewport_bounds());
-            }
             const unsigned color = a.highContrast ? a.colors.buttonText : solid_ ? 0xffffff : 0x161c30;
             auto* ink = draw.solid_brush(color);
             auto* dc = draw.context().get();
@@ -273,7 +272,7 @@ void Stage::arrangeFilter() {
              if (joining_) {
                  menuSlice(draw, panel_);
              } else {
-                 plate(draw, menu_, size, 18, .45f);
+                 plate(draw, menu_, {0, 0, size.width, size.height}, 18, .45f);
              }
          }});
     filter->set_preferred_size({82 + 76 * scale, std::max(60.f, 34 * scale)});
@@ -350,7 +349,8 @@ void Stage::point(Point position) {
                        static_cast<Element*>(filter.get())}) {
         const auto r = item->bounds();
         if (r.contains(position.x, position.y) || r.contains(old.x, old.y)) {
-            item->invalidate();
+            if (item == dock_.get()) { item->invalidate(); }
+            else { invalidate(buttonBounds(r)); }
         }
     }
 }
@@ -519,6 +519,13 @@ void Stage::paint(ScopedSurfaceDraw& draw) {
     backdrop({b.width, b.height}, dpi / 96);
     dc->DrawBitmap(scene_.bitmap());
     updateMenu(draw);
+    if (!joining_) {
+        const auto r = filter->viewport_bounds();
+        plate(draw, trigger_, r, r.height / 2, .38f, &filterSwell_);
+    }
+    updateButton(draw, *resetButton, resetSwell_, true);
+    const auto reset = resetButton->viewport_bounds();
+    plate(draw, resetTile_, reset, reset.height / 2, .32f, &resetSwell_);
 }
 
 Point Stage::contact(Rect r, ui::State s) const {
@@ -526,14 +533,35 @@ Point Stage::contact(Rect r, ui::State s) const {
     return {pointer_.x - r.x - r.width / 2, pointer_.y - r.y - r.height / 2};
 }
 
-void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, float tint, const Swell& swell) {
+// Reserve the full excursion in the scene. The native buttons keep their
+// original layout, hit regions and focus rings while the glass grows past them.
+Rect Stage::buttonBounds(Rect r) {
+    return {r.x - 12, r.y - 12, r.width + 24, r.height + 24};
+}
+
+void Stage::updateButton(ScopedSurfaceDraw& draw, const ui::Control& c, Swell& swell, bool active) {
+    const auto bounds = c.viewport_bounds();
+    const auto state = c.state();
+    const auto before = swell.expansion({bounds.width - 12, bounds.height - 12});
+    const bool moving = swell.update(active && state.hovered, active && state.pressed, now_, animate_,
+                                     contact(bounds, state));
+    const auto after = swell.expansion({bounds.width - 12, bounds.height - 12});
+    const auto area = buttonBounds(bounds);
+    const auto clip = draw.update_bounds();
+    const bool clipped = clip.left > area.x || clip.top > area.y || clip.right < area.x + area.width ||
+                         clip.bottom < area.y + area.height;
+    if (moving || (clipped && (before.x != after.x || before.y != after.y))) { request(area); }
+}
+
+void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Rect bounds, float radius, float tint, const Swell* swell) {
     auto* dc = draw.context().get();
     const auto& a = app_.appearance();
-    const float w = size.width, h = size.height;
-    const auto [growX, growY] = swell.expansion();
-    const float inset = 6 - growY;
+    const auto [left, top, w, h] = bounds;
+    const auto grow = swell ? swell->expansion({w - 12, h - 12}) : Point{};
+    const float inset = 6 - grow.y;
     if (solid_) {
-        const D2D1_ROUNDED_RECT r{{6 - growX, inset, w - 6 + growX, h - inset}, radius, radius};
+        const float dx = 6 - grow.x;
+        const D2D1_ROUNDED_RECT r{{left + dx, top + inset, left + w - dx, top + h - inset}, radius, radius};
         dc->FillRoundedRectangle(r, draw.solid_brush(a.highContrast ? a.colors.buttonFace : 0x323443));
         dc->DrawRoundedRectangle(r, draw.solid_brush(a.highContrast ? a.colors.buttonText : 0x6c7083));
         return;
@@ -541,15 +569,21 @@ void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, 
     D2D1_MATRIX_3X2_F m;
     dc->GetTransform(&m);
     const float x = m._31 - origin_.x, y = m._32 - origin_.y;
-    glass::Lens spec{{x, y, w, h}, radius + growY, inset};
-    spec.pressure = swell.press.value;
-    spec.contactX = swell.contact.x;
-    spec.contactY = swell.contact.y;
+    const auto r = swell ? buttonBounds(bounds) : bounds;
+    glass::Lens spec{{x + r.x, y + r.y, r.width, r.height}, radius + grow.y, inset + top - r.y};
+    if (swell) {
+        spec.pressure = swell->press.value;
+        spec.contactX = swell->contact.x;
+        spec.contactY = swell->contact.y;
+    }
     spec.tint = tint;
-    spec.widening = growX - growY;
-    illuminate(spec, spec.bounds);
+    spec.widening = grow.x - grow.y;
+    illuminate(spec, {x + left, y + top, w, h});
     renderTile(tile, spec);
-    dc->DrawBitmap(tile.layer.bitmap());
+    // The allocation rounds up to device pixels at fractional DPI. Draw
+    // at its native size so the rim and the track sample the same texels.
+    const auto size = tile.layer.bitmap()->GetSize();
+    dc->DrawBitmap(tile.layer.bitmap(), {r.x, r.y, r.x + size.width, r.y + size.height});
 }
 
 Point Stage::light(Rect bounds) const {
@@ -598,39 +632,39 @@ std::shared_ptr<ui::Button> Stage::button(std::wstring name, std::function<void(
     auto button = std::make_shared<ui::Button>(name, std::move(action));
     button->set_tooltip(name);
     button->set_cursor(Cursor::hand);
-    auto tile = std::make_shared<Tile>();
-    button->set_renderer([this, icon, tile, swell = Swell{}](ScopedSurfaceDraw& draw, const ui::Control& c,
-                                                               ui::State s, const auto&) mutable {
+    button->set_renderer([this, icon, local = Swell{}](ScopedSurfaceDraw& draw, const ui::Control& c,
+                                                       ui::State s, const auto&) mutable {
         const auto [x, y, w, h] = c.bounds();
         const bool standalone = &c == resetButton.get();
-        if (swell.update(s.hovered, s.pressed, now_, animate_, contact(c.viewport_bounds(), s))) {
+        auto& swell = standalone ? resetSwell_ : local;
+        if (!standalone && swell.update(s.hovered, s.pressed, now_, animate_, contact(c.viewport_bounds(), s))) {
             request(c.viewport_bounds());
         }
         const auto& a = app_.appearance();
-        const auto grow = swell.expansion();
+        const auto grow = swell.expansion({38, 38});
         unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;
         if (standalone) {
-            plate(draw, *tile, {w, h}, h / 2, .32f, swell);
             if (!solid_) {
                 color = 0x182038;
             }
         } else if (grow.x > 0 || grow.y > 0) {
             auto* dc = draw.context().get();
-            dc->FillEllipse({{w / 2, h / 2}, 19 + grow.x, 19 + grow.y},
+            dc->FillEllipse({{w / 2, h / 2}, 19 + std::min(grow.x, 6.f), 19 + std::min(grow.y, 6.f)},
                             draw.solid_brush(a.highContrast ? a.colors.highlight : 0xffffff,
-                                             a.highContrast ? 1 : std::clamp(.11f * grow.x, 0.f, 1.f)));
+                                             a.highContrast ? 1 : std::clamp(.065f * grow.x, 0.f, 1.f)));
             if (a.highContrast) {
                 color = a.colors.highlightText;
             }
         }
-        symbol(draw, icon, {w / 2, h / 2}, (standalone ? 20 : 18) + .6f * grow.y, draw.solid_brush(color));
+        const float scale = 1 + .04f * (swell.width.value + swell.press.value);
+        symbol(draw, icon, {w / 2, h / 2}, (standalone ? 20 : 18) * scale, draw.solid_brush(color));
         focus(draw, {w, h}, s);
     });
     return button;
 }
 
 void Stage::toolbar(ScopedSurfaceDraw& draw, Size size) {
-    plate(draw, bar_, size, size.height / 2, -.64f);
+    plate(draw, bar_, {0, 0, size.width, size.height}, size.height / 2, -.64f);
     auto* dc = draw.context().get();
     const auto& a = app_.appearance();
     const unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;

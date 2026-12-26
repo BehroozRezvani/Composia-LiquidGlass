@@ -84,7 +84,7 @@ std::uint32_t render(Application& app, ElementTree& tree, UINT w, UINT h, UINT d
     return value;
 }
 
-void clippedFeedback(Application& app, ElementTree& tree, Stage& stage) {
+void clippedFeedback(Application& app, ElementTree& tree, Stage& stage, const Element& target) {
     using namespace winrt::Windows::Graphics::DirectX;
     auto& graphics = app.graphics();
     const auto surface = graphics.composition_device().CreateDrawingSurface(
@@ -95,13 +95,13 @@ void clippedFeedback(Application& app, ElementTree& tree, Stage& stage) {
         tree.paint(draw);
         draw.finish();
     }
-    const auto b = stage.brightness->viewport_bounds();
+    const auto b = target.viewport_bounds();
     tree.pointer({PointerEvent::Kind::down, {b.x + 20, b.y + 20}, PointerEvent::Button::left});
     const RECT inside{LONG(b.x), LONG(b.y), LONG(b.x + b.width), LONG(b.y + b.height)};
     ScopedSurfaceDraw draw{surface, graphics, 96, inside};
     tree.paint(draw);
     draw.finish();
-    check(stage.moving(), "A clipped slider update did not request both end caps");
+    check(stage.moving(), "Clipped feedback did not request the area outside the control");
     tree.pointer({PointerEvent::Kind::up, {b.x + 20, b.y + 20}, PointerEvent::Button::left});
 }
 
@@ -308,20 +308,31 @@ void gallery(Application& app, bool preview) {
     app.graphics().recreate();
     render(app, tree, 960, 880, 192, preview ? L"Dpi.png" : nullptr, true);
     check(!stage->moving(), "Reduced motion scheduled a frame");
-    clippedFeedback(app, tree, *stage);
+    clippedFeedback(app, tree, *stage, *stage->brightness);
+
+    auto buttons = std::make_shared<Stage>(app, false);
+    buttons->still = true;
+    ElementTree other{std::make_shared<ui::PopupHost>(buttons)};
+    other.set_viewport({480, 440});
+    other.update_layout();
+    clippedFeedback(app, other, *buttons, *buttons->resetButton);
     Swell swell{};
     const auto start = Clock::now();
     check(swell.update(true, false, start, true), "Hover did not start");
     swell.update(true, false, start + std::chrono::milliseconds{100}, true);
-    const auto growing = swell.expansion();
+    const auto growing = swell.expansion({48, 48});
     check(growing.x > growing.y && growing.y > 0, "Hover axes did not separate");
     swell.update(true, true, start + std::chrono::milliseconds{100}, true, {9, 2});
-    check(swell.expansion().x == growing.x, "Press interrupted hover");
+    check(swell.expansion({48, 48}).x == growing.x, "Press interrupted hover");
     swell.update(true, true, start + std::chrono::milliseconds{350}, true);
     check(swell.contact.x == 9 && swell.contact.y == 2, "Highlight moved after contact");
-    check(swell.press.value > 1 && swell.expansion().y < 4, "Missing or clipped press overshoot");
-    check(!swell.update(false, false, start + std::chrono::seconds{1}, false) &&
-          swell.expansion().x == 0 && swell.expansion().y == 0, "Reduced motion did not reset hover");
+    check(swell.press.value > 1 && swell.expansion({48, 48}).y > 5.76f, "Missing or clipped press overshoot");
+    swell.update(true, true, start + std::chrono::seconds{3}, true);
+    const auto round = swell.expansion({48, 48});
+    check(std::abs(round.x - 5.76f) < .001f && std::abs(round.y - round.x) < .001f, "Round press size");
+    check(std::abs(swell.expansion({210, 48}).x - 9.84f) < .001f, "Wide press did not limit expansion");
+    check(!swell.update(false, false, start + std::chrono::seconds{4}, false) &&
+          swell.expansion({48, 48}).x == 0 && swell.expansion({48, 48}).y == 0, "Reduced motion did not reset hover");
     Spring spring{};
     const auto now = Clock::now();
     spring.step(now, true);
@@ -348,14 +359,30 @@ int main(int argc, char** argv) try {
     keyboardMenu(app);
     gallery(app, command == "--preview");
     if (app.appearance().animations && !app.appearance().highContrast) {
-        auto stage = std::make_shared<Stage>(app, false);
+        auto now = Clock::now();
+        auto stage = std::make_shared<Stage>(app, false, [&] { return now; });
         ElementTree tree{std::make_shared<ui::PopupHost>(stage)};
         render(app, tree, 800, 540, 96);
         check(!stage->moving(), "Idle gallery requested a frame");
         const auto rect = stage->resetButton->viewport_bounds();
-        tree.pointer({PointerEvent::Kind::move, {rect.x + 30, rect.y + 30}});
+        const Point center{rect.x + 30, rect.y + 30};
+        const D2D1_POINT_2U edge{UINT(rect.x) - 1, UINT(center.y)};
+        const auto background = render(app, tree, 800, 540, 96, nullptr, false, edge);
+        tree.pointer({PointerEvent::Kind::move, center});
         render(app, tree, 800, 540, 96);
         check(stage->moving(), "Hover did not schedule the next frame");
+        tree.pointer({PointerEvent::Kind::down, center, PointerEvent::Button::left});
+        render(app, tree, 800, 540, 96);
+        now += std::chrono::milliseconds{235};
+        const auto pressed = render(app, tree, 800, 540, 96, command == "--preview" ? L"Button.png" : nullptr,
+                                    false, edge);
+        check(pressed != background, "The press overshoot was clipped at the button bounds");
+        check(stage->resetButton->viewport_bounds() == rect, "Visual press changed hit bounds");
+        tree.pointer({PointerEvent::Kind::up, center, PointerEvent::Button::left});
+        tree.pointer_leave();
+        render(app, tree, 800, 540, 96);
+        now += std::chrono::seconds{3};
+        check(render(app, tree, 800, 540, 96, nullptr, false, edge) == background, "Released button did not return to its resting size");
     }
     {
         auto stage = std::make_shared<Stage>(app, true);

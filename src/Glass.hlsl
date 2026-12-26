@@ -249,7 +249,7 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     float r = min(radius, halfMin);
     float3 shape = field(local, halfSize, r);
     float share = 0;
-    float2 lightExtent = extent;
+    float2 lightExtent = halfSize * 2;
     float2 uv = local / max(halfSize, .001);
     if (anchor.z > 0) {
         shape = joined(position.xy / scale, share);
@@ -274,9 +274,12 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     float unit = min(halfMin / 60, max(.1, r * 1.2) / designBevel);
     float shadow = 0;
     if (mask < 1) {
-        float fade = saturate((inset - d) * .6);
+        // Fade at the tile boundary, independently of the moving edge.
+        // The available room differs on each side of a stretched button.
+        float2 room = min(position.xy, extent * scale - position.xy);
+        float fade = smoothstep(.5, .5 + 2 * scale, min(room.x, room.y));
         if (material == Thumb) {
-            shadow = .22 * exp(-max(0, d - n.y * 2) * .53) * fade * pressure *
+            shadow = .22 * exp(-max(0, d - n.y * 2) * .53) * saturate((inset - d) * .6) * pressure *
                      saturate((extent.x * .5 - abs(local.x)) / 2.5);
         } else if (material == Liquid) {
             float offset = lerp(11, 22, force) * n.y;

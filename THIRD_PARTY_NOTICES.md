@@ -2,7 +2,8 @@
 
 The Vista renderer adapts the glass materials and lighting from
 [liquid-glass](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9/src/components/liquid-glass)
-(engine.ts, glass-surface.tsx and glass-popup.tsx). Button springs and moving lenses adapt
+(engine.ts, glass-layer.tsx, glass-surface.tsx and glass-popup.tsx).
+Button springs and moving lenses adapt
 controls/glass/physics.ts, controls/glass/runtime.ts, controls/RangeSlider.tsx
 and controls/Switch.tsx. The native implementation uses HLSL,
 Direct3D 11 mipmaps and a Composia scene as its backdrop.

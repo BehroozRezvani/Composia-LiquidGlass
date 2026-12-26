@@ -31,7 +31,7 @@ struct Swell {
     Spring width, height, press;
     Point contact{};
     bool update(bool hover, bool down, Clock::time_point, bool animate, Point at = {});
-    Point expansion() const;
+    Point expansion(Size face) const;
 };
 
 struct Knob {
@@ -93,7 +93,9 @@ private:
     void backdrop(Size, float scale);
     void request(Rect);
     Point contact(Rect, ui::State) const;
-    void plate(ScopedSurfaceDraw&, Tile&, Size, float radius, float tint, const Swell& = {});
+    static Rect buttonBounds(Rect);
+    void updateButton(ScopedSurfaceDraw&, const ui::Control&, Swell&, bool active);
+    void plate(ScopedSurfaceDraw&, Tile&, Rect, float radius, float tint, const Swell* = nullptr);
     void updateMenu(ScopedSurfaceDraw&);
     void drawRow(ScopedSurfaceDraw&, std::size_t, std::wstring_view, Size, ui::State);
     void closingRows(ScopedSurfaceDraw&);
@@ -123,8 +125,8 @@ private:
     Clock::time_point now_{};
     Spring scroll_;
     glass::Material material_{glass::Material::hybrid};
-    Tile bar_, trigger_, menu_, transition_;
-    Swell filterSwell_;
+    Tile bar_, trigger_, menu_, transition_, resetTile_;
+    Swell filterSwell_, resetSwell_;
     MenuMotion motion_;
     Rect panel_{}, list_{};
     struct Row { Rect rect; ui::State state; };

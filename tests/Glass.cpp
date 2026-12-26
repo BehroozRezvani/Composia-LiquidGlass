@@ -110,6 +110,24 @@ void panelBend(GraphicsDevice& graphics) {
     }
 }
 
+void pressedShadow(GraphicsDevice& graphics) {
+    Renderer glass{graphics};
+    Layer image, output;
+    for (float scale : {1.f, 1.25f, 1.75f, 2.f}) {
+        glass.paint(image, {182, 84}, scale, [](auto& dc) { dc.Clear(D2D1::ColorF(0x505050)); });
+        Lens spec{{0, 0, 182, 84}, 30, 12.24f};
+        spec.pressure = 1;
+        spec.widening = 3.92f;
+        glass.refract(output, image, spec);
+        const auto size = output.bitmap()->GetPixelSize();
+        check(pixel(graphics, output, 0, UINT(54 * scale)).a == 0 &&
+              pixel(graphics, output, size.width - 1, UINT(54 * scale)).a == 0,
+              "Button shadow cut off at a vertical edge");
+        check(pixel(graphics, output, UINT(91 * scale), UINT(77 * scale)).a > 5,
+              "Pressed button lost its shadow");
+    }
+}
+
 void thumb(GraphicsDevice& graphics) {
     Renderer glass{graphics};
     Layer image, output;
@@ -235,6 +253,7 @@ int main(int argc, char** argv) try {
     optics(app.graphics());
     materials(app.graphics());
     panelBend(app.graphics());
+    pressedShadow(app.graphics());
     thumb(app.graphics());
     bridge(app.graphics());
     app.close();

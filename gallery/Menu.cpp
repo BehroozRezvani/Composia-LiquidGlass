@@ -84,7 +84,6 @@ glass::Join MenuMotion::shape(Rect anchor, Rect panel) const {
 }
 
 void Stage::updateMenu(ScopedSurfaceDraw& draw) {
-    const auto state = filter->state();
     const bool expanded = filter->expanded();
     const Rect anchor = filter->viewport_bounds();
     if (expanded && filter->popup().parent()) {
@@ -92,13 +91,19 @@ void Stage::updateMenu(ScopedSurfaceDraw& draw) {
         list_ = filter->popup().viewport_bounds();
         if (!motion_.opening) { rows_ = {}; }
     }
-    const auto bounds = unite(anchor, panel_);
-    const auto drawClosing = [&] {
-        if (!expanded) {
-            draw.context()->DrawBitmap(transition_.layer.bitmap(),
-                                       {bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height});
-            closingRows(draw);
+    const auto bounds = unite(buttonBounds(anchor), panel_);
+    // Draw the trigger on the stage so its expanding rim can cross the
+    // hit bounds. The open panel's slice belongs to the popup host.
+    const auto drawTransition = [&] {
+        float top = bounds.y, bottom = bounds.y + bounds.height;
+        if (expanded) {
+            if (panel_.y >= anchor.y) { bottom = panel_.y; }
+            else { top = panel_.y + panel_.height; }
         }
+        draw.context()->DrawBitmap(transition_.layer.bitmap(), {bounds.x, top, bounds.x + bounds.width, bottom},
+                                   1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                   D2D1::RectF(0, top - bounds.y, bounds.width, bottom - bounds.y));
+        if (!expanded) { closingRows(draw); }
     };
 
     // A pointer repaint may cover only one slice. Retain both halves at the
@@ -114,20 +119,17 @@ void Stage::updateMenu(ScopedSurfaceDraw& draw) {
     const bool animate = animate_ && !keyboard && !solid_ && panel_.width > 12 && panel_.height > 12;
     if (joining_ && animate && !complete && transition_.serial == serial_ && bounds == transition_.shape.bounds) {
         request(bounds);
-        drawClosing();
+        drawTransition();
         return;
     }
 
     const bool wasJoining = joining_;
     joining_ = motion_.update(expanded, now_, animate);
-    const bool shut = !expanded && !joining_;
-    if (filterSwell_.update(state.hovered && shut, state.pressed && shut, now_, animate_, contact(anchor, state))) {
-        request(anchor);
-    }
+    updateButton(draw, *filter, filterSwell_, !expanded && !joining_);
     if (joining_ || (wasJoining && !complete)) { request(bounds); }
     if (!joining_) { return; }
 
-    const auto [gx, gy] = filterSwell_.expansion();
+    const auto [gx, gy] = filterSwell_.expansion({anchor.width - 12, anchor.height - 12});
     const Rect body{anchor.x - bounds.x + 6 - gx, anchor.y - bounds.y + 6 - gy,
                     anchor.width - 12 + 2 * gx, anchor.height - 12 + 2 * gy};
     const Rect panel{panel_.x - bounds.x + 6, panel_.y - bounds.y + 6, panel_.width - 12, panel_.height - 12};
@@ -143,7 +145,7 @@ void Stage::updateMenu(ScopedSurfaceDraw& draw) {
     spec.contactY = filterSwell_.contact.y;
     illuminate(spec, anchor);
     renderTile(transition_, spec);
-    drawClosing();
+    drawTransition();
 }
 
 // The trigger and popup host have separate clips, but sample a single image.
