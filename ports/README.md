@@ -13,7 +13,7 @@ From your app's directory, get the overlay and add the theme to your
 `vcpkg.json` dependencies.
 
 ```powershell
-git clone --depth 1 https://github.com/BehroozRezvani/Composia-LiquidGlass.git vendor/Composia-LiquidGlass
+git clone --depth 1 --branch v0.1.0 https://github.com/BehroozRezvani/Composia-LiquidGlass.git vendor/Composia-LiquidGlass
 ```
 
 ```json

@@ -6,54 +6,125 @@ behind them using Direct2D and Direct3D 11.
 
 ## Installation
 
-After setting up Composia and creating your application target, add
+In an existing Composia app, add this after `add_executable`. Replace
+`my_app` with your target name.
 
 ```cmake
 include(FetchContent)
+
 FetchContent_Declare(ComposiaLiquidGlass
     GIT_REPOSITORY https://github.com/BehroozRezvani/Composia-LiquidGlass.git
-    GIT_TAG 3e385a3c55167b608a88ced4b84e3b2f46d7c674)
+    GIT_TAG v0.1.0)
 FetchContent_MakeAvailable(ComposiaLiquidGlass)
+
 target_link_libraries(my_app PRIVATE Composia::LiquidGlass)
 ```
 
-The build uses your `Composia::Controls` target, an installed Composia 0.4 SDK,
-or the pinned source revision. Use revision `259a9cd` or later and the
-[Composia toolchain](https://github.com/BehroozRezvani/Composia#requirements)
-with the Windows SDK shader compiler (`fxc`).
+The theme requires Composia 0.4. CMake reuses your `Composia::Controls` target
+or installed SDK and fetches a tested revision if neither is available.
+Liquid Glass requires revision `259a9cd` or later and the Windows SDK shader
+compiler (`fxc`).
+
+<details>
+<summary>Starting a new app</summary>
+
+Use [Composia's Windows toolchain](https://github.com/BehroozRezvani/Composia#requirements).
+Save the [usage example](#usage) as `main.cpp` and put these files beside it.
+
+`vcpkg.json`
+
+```json
+{ "dependencies": ["wil", "cppwinrt"] }
+```
+
+`CMakeLists.txt`
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(my_app LANGUAGES CXX)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+include(FetchContent)
+FetchContent_Declare(ComposiaLiquidGlass
+    GIT_REPOSITORY https://github.com/BehroozRezvani/Composia-LiquidGlass.git
+    GIT_TAG v0.1.0)
+FetchContent_MakeAvailable(ComposiaLiquidGlass)
+
+add_executable(my_app WIN32 main.cpp ${COMPOSIA_MANIFEST})
+target_link_libraries(my_app PRIVATE Composia::LiquidGlass)
+```
+
+From an x64 Visual Studio developer PowerShell with `VCPKG_ROOT` set to your
+vcpkg checkout, run
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release `
+  "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static
+cmake --build build
+./build/my_app.exe
+```
+
+</details>
 
 [Install with vcpkg](ports/README.md)
 
 ## Usage
 
-Apply the theme before showing the window. Keep the same theme for controls
-you add later, including custom list rows.
+Apply the theme to the window first, then set individual control styles.
+Keep the connection alive to follow Windows appearance changes.
 
 ```cpp
+#include <composia/Application.hpp>
+#include <composia/ElementWindow.hpp>
 #include <composia/LiquidGlass.hpp>
+#include <memory>
 
-namespace glass = composia::liquidglass;
+namespace look = composia::liquidglass;
 
-glass::Theme theme{app.appearance()};
-theme.apply(window);
-theme.apply(*save, glass::ButtonStyle::accent);
-theme.apply(*night, glass::ToggleStyle::toggleSwitch);
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show) {
+    using namespace composia;
+    Application app;
+    auto sync = std::make_shared<controls::Toggle>(L"Automatic sync");
+    auto panel = std::make_shared<Element>(ElementLayout{
+        .kind = ElementLayout::Kind::stack, .padding = layout::Insets::all(20)});
+    panel->add(sync);
+    ElementWindow window(app, L"Settings", 320, 160, panel);
+
+    auto style = [&](const Appearance& appearance) {
+        look::Theme theme{appearance};
+        theme.apply(window);
+        theme.apply(*sync, look::ToggleStyle::toggleSwitch);
+    };
+    style(app.appearance());
+    auto follow = app.on_appearance_changed(style);
+    window.show(show);
+    return app.run();
+}
 ```
 
-The default material is `hybrid`. Pass `glass::Material::frosted`, `clear`,
-`liquid` or `opaque` as the second constructor argument to change it.
-Recreate and reapply the theme for appearance changes. High contrast and
-disabled transparency use opaque controls.
+Use `theme.apply_tree(*panel)` for a subtree. Style controls added later,
+context menus and suggestion controllers directly with `theme.apply`.
 
-Glass samples earlier drawing on the same opaque window surface. Use
-`composia::controls::PopupHost` for glass menus inside the window. Separate
-popup windows use solid colors. Native child windows, hosted compositor
-visuals and the desktop are outside the sampled surface. The theme sets
-the window's damage expander so nearby changes update reflections.
+If you add controls or custom list rows at runtime, keep `theme` outside
+the lambda and replace it on each appearance change. Use that same instance
+for the window and new controls so glass tracks the areas behind them.
 
-## Vista
+The default material is `hybrid`. Pass `look::Material::frosted`, `clear`,
+`liquid` or `opaque` as the second argument to `Theme` to change it.
+High contrast and disabled transparency use opaque controls. The
+[gallery](gallery/Controls.cpp) also follows transparency changes, which
+Windows reports separately.
 
-From an x64 Visual Studio developer PowerShell with `VCPKG_ROOT` set, run
+Glass samples content painted earlier on the same opaque window surface.
+Use `composia::controls::PopupHost` for glass menus inside the window.
+Separate popup windows use solid colors. Native child windows, hosted
+compositor visuals and the desktop are outside the sampled surface.
+
+## Gallery
+
+To build Vista from the theme checkout, run these commands in an x64 Visual Studio
+developer PowerShell with `VCPKG_ROOT` set.
 
 ```powershell
 cmake -S . -B out/build -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release `
