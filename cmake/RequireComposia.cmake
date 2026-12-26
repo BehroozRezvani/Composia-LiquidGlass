@@ -1,0 +1,25 @@
+# Several incompatible development snapshots all report 0.4.0-dev.
+# Check the headers exported by the actual targets, including source builds.
+function(liquidglass_require_api target header method)
+    get_target_property(paths ${target} INTERFACE_INCLUDE_DIRECTORIES)
+    foreach(path IN LISTS paths)
+        if(path MATCHES "^[$]<BUILD_INTERFACE:(.+)>$")
+            set(path "${CMAKE_MATCH_1}")
+        endif()
+        if(EXISTS "${path}/composia/${header}.hpp")
+            file(STRINGS "${path}/composia/${header}.hpp" api REGEX "void[ ]+${method}[(]")
+            if(api)
+                return()
+            endif()
+            break()
+        endif()
+    endforeach()
+    set(_liquidglass_error
+        "Composia Liquid Glass needs Composia 0.4 with ${method} (259a9cd or later). Update your Composia target or installed SDK, or put the Liquid Glass overlay first."
+        PARENT_SCOPE)
+endfunction()
+set(_liquidglass_error "")
+liquidglass_require_api(Composia::UI ElementWindow set_damage_expander)
+if(NOT _liquidglass_error)
+    liquidglass_require_api(Composia::Controls Control set_drag_travel)
+endif()

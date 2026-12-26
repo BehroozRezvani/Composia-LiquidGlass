@@ -1,0 +1,27 @@
+include(CMakeFindDependencyMacro)
+if(NOT TARGET Composia::UI)
+    find_dependency(Composia 0.4 CONFIG COMPONENTS Controls)
+endif()
+
+# A prebuilt theme and the application must use the same Composia SDK.
+if(TARGET Composia::Controls)
+    get_target_property(_controls_imported Composia::Controls IMPORTED)
+    if(_controls_imported AND Composia_VERSION MATCHES "^0[.]4([.]|$)")
+        unset(_controls_imported)
+        include("${CMAKE_CURRENT_LIST_DIR}/RequireComposia.cmake")
+        if(_liquidglass_error)
+            set(ComposiaLiquidGlass_FOUND FALSE)
+            set(ComposiaLiquidGlass_NOT_FOUND_MESSAGE "${_liquidglass_error}")
+            unset(_liquidglass_error)
+            return()
+        endif()
+        unset(_liquidglass_error)
+        include("${CMAKE_CURRENT_LIST_DIR}/ComposiaLiquidGlassTargets.cmake")
+        return()
+    endif()
+    unset(_controls_imported)
+endif()
+set(ComposiaLiquidGlass_FOUND FALSE)
+string(CONCAT ComposiaLiquidGlass_NOT_FOUND_MESSAGE
+    "Use the installed Composia 0.4 SDK with controls. If you build Composia from source, "
+    "also build ComposiaLiquidGlass from source with FetchContent or add_subdirectory.")
