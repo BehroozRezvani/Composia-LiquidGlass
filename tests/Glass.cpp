@@ -52,6 +52,16 @@ void materials(GraphicsDevice& graphics) {
                       << ", fine " << fine << '\n';
             if (material == Material::clear || material == Material::liquid) {
                 check(fine > 190 && broad > 190, "Lost sharp contrast in transparent glass");
+                if (material == Material::liquid) {
+                    for (float tint : {-.6f, .6f}) {
+                        spec.tint = tint;
+                        glass.refract(output, image, spec);
+                        const int base = tint < 0 ? 0 : 153;
+                        check(std::abs(red(64) - base) <= 1 && std::abs(red(192) - base - 92) <= 2,
+                              "Liquid must tint the lit scene at constant coverage");
+                        check(std::abs(red(388) - red(396) - 92) <= 2, "Liquid blurred the center");
+                    }
+                }
                 if (material == Material::clear) {
                     spec.tint = -.64f;
                     glass.refract(output, image, spec);
@@ -74,6 +84,25 @@ void materials(GraphicsDevice& graphics) {
                 check(red(64) >= 126 && red(192) >= 250, "Light tone curve lost its range");
             }
         }
+    }
+}
+
+void panelBend(GraphicsDevice& graphics) {
+    Renderer glass{graphics};
+    Layer image, output;
+    for (float scale : {1.f, 2.f}) {
+        glass.paint(image, {240, 320}, scale, [](auto& dc) {
+            dc.Clear(D2D1::ColorF(0x000000u));
+            wil::com_ptr<ID2D1SolidColorBrush> ink;
+            THROW_IF_FAILED(dc.CreateSolidColorBrush(D2D1::ColorF(0xff0000), ink.put()));
+            dc.FillRectangle({18, 18, 222, 30}, ink.get());
+        });
+        Lens spec{{0, 0, 240, 320}, 18};
+        spec.reflection = 0;
+        spec.lightMix = 0;
+        glass.refract(output, image, spec);
+        const auto rim = pixel(graphics, output, UINT(120 * scale), UINT(7 * scale));
+        check(rim.r > 140 && rim.g < 40, "Panel refracted past the stripe near its edge");
     }
 }
 
@@ -153,7 +182,7 @@ void optics(GraphicsDevice& graphics) {
             wil::com_ptr<ID2D1SolidColorBrush> ink;
             THROW_IF_FAILED(dc.CreateSolidColorBrush(D2D1::ColorF(0xe00000), ink.put()));
             // Center the stripe on the refracted ray, well clear of the flat sample.
-            dc.FillRectangle({52, 0, 65, 96}, ink.get());
+            dc.FillRectangle({48, 0, 61, 96}, ink.get());
         });
         const auto sample = [&](int x, int y) {
             return pixel(graphics, lens, static_cast<UINT>(x * scale), static_cast<UINT>(y * scale));
@@ -199,6 +228,7 @@ int main(int argc, char** argv) try {
     Application app{argc == 2 && std::string_view(argv[1]) == "--warp"};
     optics(app.graphics());
     materials(app.graphics());
+    panelBend(app.graphics());
     thumb(app.graphics());
     bridge(app.graphics());
     app.close();

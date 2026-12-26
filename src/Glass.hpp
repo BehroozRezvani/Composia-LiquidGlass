@@ -22,12 +22,13 @@ struct Join {
 struct Lens {
     composia::layout::Rect bounds;
     // Depth scales the bend, or gives the absolute pull in DIPs for a thumb.
-    // Blur multiplies the liquid mip level at 96 DPI.
+    // Blur scales the base mip level before lens size and DPI adjustments.
     float radius{}, inset{6}, depth{1}, blur{1};
     float lightX{-.5f}, lightY{-.8f}, pressure{}, tint{};
     // Widen the optical shape inside its tile, keeping the allocation stable.
     float widening{};
-    // Hybrid and frosted use the sign of tint to choose light or dark tones.
+    // The sign of tint selects the light or dark face. Liquid also uses
+    // its magnitude as coverage, with negative values tinting towards black.
     Material material{Material::liquid};
     float frost{10}; // Standard deviation in DIPs.
     float lightMix{1};

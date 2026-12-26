@@ -183,22 +183,19 @@ float3 liquidLight(float3 c, float2 p, float2 n, float d, float halfMin, float b
     return mirror(c, p, n, d, halfMin, rim, strength);
 }
 
-float3 liquid(float2 p, float2 n, float d, float bevel, float dye, float force) {
+// OneMoreThink defines the bevel, displacement and blur in a 120-unit
+// design space. Convert distances to DIPs before sampling the scene.
+float3 liquid(float2 p, float2 n, float d, float bevel, float unit, float force) {
     bool thumb = material == Thumb;
-    float edge = saturate(1 - smoothstep(0, thumb ? .35 * bevel : bevel, -d));
-    float pull = thumb ? depth : depth * bevel * (1.15 + .5 * force);
+    float edge = saturate(1 - smoothstep(0, .35 * bevel, -d));
+    float pull = thumb ? depth : depth * unit * lerp(44, 37, force);
     float2 bend = -n * pull * pow(edge, 1.6);
     float lod = blur * lerp(.35, 2.2, pow(edge, 1.3));
     if (thumb) lod = lerp(4, lod, pressure);
-    lod = max(0, lod + log2(scale));
+    lod = max(0, lod + log2(scale * (thumb ? 1 : unit / 2.27)));
     float2 at = p + bend;
     float2 split = bend * .042 * (thumb ? pressure : 1);
-    float3 c = float3(scene(at + split, lod).r, scene(at, lod).g, scene(at - split, lod).b);
-    if (thumb) return c;
-    c *= pow(saturate(1 - float3(1, 1, .72) * .18 * saturate(-n.y) * edge), 1 / 2.2);
-    float y = luma(c);
-    c = lerp(c, float3(.88, .93, 1), saturate(.16 + max(0, dye) * (1 - .45 * y)));
-    return c / (1 + saturate(-dye) * 2.3 * y);
+    return float3(scene(at + split, lod).r, scene(at, lod).g, scene(at - split, lod).b);
 }
 
 // Rounded box distance and outward normal in DIPs.
@@ -263,7 +260,12 @@ float4 lens(float4 position : SV_Position) : SV_Target {
         shadow += (1 - shadow) * hairline(d, .85) * min(.9, weight * side / max(.35, luma(scene(p))));
     }
     if (mask == 0) return float4(0, 0, 0, shadow);
-    float bevel = max(.1, min(20, r * .86));
+    float force = saturate(pressure) * (1 - share);
+    // On tall, tight-cornered panels the bevel is limited by the radius.
+    // Scale the pull, filtering and rim with that same bevel.
+    float designBevel = lerp(50.4, 62, force);
+    float unit = min(halfMin / 60, max(.1, r * 1.2) / designBevel);
+    float bevel = max(.1, unit * designBevel);
     float3 c;
     float3 source = lerp(float3(light, lightMix), float3(panelLight, saturate(length(panelLight) * 3)), share);
     float dye = lerp(tint, panelTint, share);
@@ -271,15 +273,19 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     // track beneath it and brings up the rim, dispersion and caustic.
     [branch] if (material == Thumb) {
         bevel = halfMin * lerp(.84, 62.0 / 60, pressure);
-        c = liquid(p, n, d, bevel, dye, pressure * (1 - share));
+        c = liquid(p, n, d, bevel, unit, force);
         c *= overhead(uv, pressure);
         float3 rest = lerp(1, float3(233, 235, 239) / 255, smoothstep(.45, 1, 1 + d / halfMin));
         c = liquidLight(lerp(rest, c, pressure), p, n, d, halfMin, bevel, pressure, source);
         return float4(saturate(c) * mask, mask + (1 - mask) * shadow);
     }
-    [branch] if (material == Liquid) c = liquid(p, n, d, bevel, dye, pressure * (1 - share));
-    else c = face(p, n, d, halfMin, dye);
-    if (material == Hybrid && liquidRim) c *= overhead(uv, 1);
+    [branch] if (material == Liquid) {
+        c = liquid(p, n, d, bevel, unit, force) * overhead(uv, 1);
+        c = lerp(c, dye < 0 ? 0 : 1, saturate(abs(dye)));
+    } else {
+        c = face(p, n, d, halfMin, dye);
+        if (liquidRim) c *= overhead(uv, 1);
+    }
     if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, material == Hybrid ? .6 : 1, source);
     else c = finishFace(c, p, n, d, halfMin, source);
     float falloff = saturate(1 - length(local - contact) / clamp(max(lightExtent.x, lightExtent.y) * .9, 36, 180));

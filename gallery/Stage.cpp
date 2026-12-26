@@ -528,6 +528,10 @@ void Stage::illuminate(glass::Lens& spec, Rect bounds) const {
     spec.lightX = dx;
     spec.lightY = dy;
     spec.material = material_;
+    if (material_ == glass::Material::liquid) {
+        spec.tint = spec.tint < 0 ? -.6f : .6f;
+        spec.join.tint = spec.tint;
+    }
     spec.lightMix = std::min(1.f, std::hypot(dx, dy) * 3);
 }
 
