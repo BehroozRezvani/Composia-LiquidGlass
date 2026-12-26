@@ -11,9 +11,9 @@ cbuffer Glass : register(b0) {
     float widening;
     uint material;
     float frost, lightMix;
-    float reflection;
+    float2 contact;
+    float reflection, scale;
     float2 texel;
-    float scale;
 };
 
 static const uint Liquid = 0, Hybrid = 1, Frosted = 2, Clear = 3;
@@ -220,6 +220,7 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     else c = face(p, n, d, halfMin);
     if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, material == Hybrid ? .6 : 1);
     else c = finishFace(c, p, n, d, halfMin);
-    c = lerp(c, 1, .10 * saturate(pressure));
+    float falloff = saturate(1 - length(local - contact) / clamp(max(extent.x, extent.y) * .9, 36, 180));
+    c = lerp(c, 1, (tint < 0 ? .16 : .3) * saturate(pressure) * falloff);
     return float4(saturate(c) * mask, mask + (1 - mask) * shadow);
 }

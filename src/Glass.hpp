@@ -21,6 +21,7 @@ struct Lens {
     Material material{Material::liquid};
     float frost{10}; // Standard deviation in DIPs.
     float lightMix{1};
+    float contactX{}, contactY{}; // Press location relative to the lens center, in DIPs.
     float reflection{1};
     bool operator==(const Lens&) const = default;
 };

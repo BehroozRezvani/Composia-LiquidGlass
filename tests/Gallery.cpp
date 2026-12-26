@@ -156,6 +156,19 @@ void gallery(Application& app, bool preview) {
     render(app, tree, 960, 880, 192, preview ? L"Dpi.png" : nullptr, true);
     check(!stage->moving(), "Reduced motion scheduled a frame");
     clippedFeedback(app, tree, *stage);
+    Swell swell{};
+    const auto start = Clock::now();
+    check(swell.update(true, false, start, true), "Hover did not start");
+    swell.update(true, false, start + std::chrono::milliseconds{100}, true);
+    const auto growing = swell.expansion();
+    check(growing.x > growing.y && growing.y > 0, "Hover axes did not separate");
+    swell.update(true, true, start + std::chrono::milliseconds{100}, true, {9, 2});
+    check(swell.expansion().x == growing.x, "Press interrupted hover");
+    swell.update(true, true, start + std::chrono::milliseconds{350}, true);
+    check(swell.contact.x == 9 && swell.contact.y == 2, "Highlight moved after contact");
+    check(swell.press.value > 1 && swell.expansion().y < 4, "Missing or clipped press overshoot");
+    check(!swell.update(false, false, start + std::chrono::seconds{1}, false) &&
+          swell.expansion().x == 0 && swell.expansion().y == 0, "Reduced motion did not reset hover");
     Spring spring{};
     const auto now = Clock::now();
     spring.step(now, true);
@@ -178,6 +191,16 @@ int main(int argc, char** argv) try {
     THROW_IF_FAILED(adapter->GetDesc(&desc));
     std::wcout << desc.Description << L'\n';
     gallery(app, command == "--preview");
+    if (app.appearance().animations && !app.appearance().highContrast) {
+        auto stage = std::make_shared<Stage>(app, false);
+        ElementTree tree{std::make_shared<ui::PopupHost>(stage)};
+        render(app, tree, 800, 540, 96);
+        check(!stage->moving(), "Idle gallery requested a frame");
+        const auto rect = stage->resetButton->viewport_bounds();
+        tree.pointer({PointerEvent::Kind::move, {rect.x + 30, rect.y + 30}});
+        render(app, tree, 800, 540, 96);
+        check(stage->moving(), "Hover did not schedule the next frame");
+    }
     {
         auto stage = std::make_shared<Stage>(app, true);
         Viewer viewer{app, stage};

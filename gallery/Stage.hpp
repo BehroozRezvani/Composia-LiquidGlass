@@ -22,8 +22,15 @@ using Clock = std::chrono::steady_clock;
 struct Spring {
     float value{}, target{}, velocity{};
     Clock::time_point last{};
-    bool to(float goal, Clock::time_point now, bool animate, float rate = 22);
-    bool step(Clock::time_point now, bool animate, float rate = 22);
+    bool to(float goal, Clock::time_point now, bool animate, float omega = 16, float damping = .6f);
+    bool step(Clock::time_point now, bool animate, float omega = 16, float damping = .6f);
+};
+
+struct Swell {
+    Spring width, height, press;
+    Point contact{};
+    bool update(bool hover, bool down, Clock::time_point, bool animate, Point at = {});
+    Point expansion() const;
 };
 
 struct Track {
@@ -63,7 +70,8 @@ private:
     void paint(ScopedSurfaceDraw&) override;
     void backdrop(Size, float scale);
     void request(Rect);
-    void plate(ScopedSurfaceDraw&, Tile&, Size, float radius, float pressure = 0, float tint = 0);
+    Point contact(Rect, ui::State) const;
+    void plate(ScopedSurfaceDraw&, Tile&, Size, float radius, float tint, const Swell& = {});
     void focus(ScopedSurfaceDraw&, Size, ui::State);
     std::shared_ptr<ui::Button> button(std::wstring, std::function<void()>, wchar_t icon);
     void makeFilter();

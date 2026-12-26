@@ -47,7 +47,8 @@ bool effects() noexcept {
 }
 }
 
-bool Spring::step(Clock::time_point now, bool animate, float rate) {
+// Adapted from liquid-glass controls/glass/physics.ts. See THIRD_PARTY_NOTICES.md.
+bool Spring::step(Clock::time_point now, bool animate, float omega, float damping) {
     const float dt = std::max(0.f, std::chrono::duration<float>(now - last).count());
     last = now;
     if (!animate) {
@@ -55,12 +56,20 @@ bool Spring::step(Clock::time_point now, bool animate, float rate) {
         velocity = 0;
         return false;
     }
-    const float x = value - target, omega = rate * .86f;
-    const float c = std::cos(omega * dt), s = std::sin(omega * dt), decay = std::exp(-rate * dt);
-    const float v = (velocity + rate * x) / omega;
-    value = target + decay * (x * c + v * s);
-    velocity = decay * (omega * (v * c - x * s) - rate * (x * c + v * s));
-    if (std::abs(value - target) < .0005f && std::abs(velocity) < .006f) {
+    const float x = value - target;
+    if (damping >= .9995f) {
+        const float b = velocity + omega * x, decay = std::exp(-omega * dt);
+        value = target + (x + b * dt) * decay;
+        velocity = (velocity - omega * b * dt) * decay;
+    } else {
+        const float rate = omega * damping;
+        const float frequency = omega * std::sqrt(1 - damping * damping);
+        const float c = std::cos(frequency * dt), s = std::sin(frequency * dt), decay = std::exp(-rate * dt);
+        const float v = (velocity + rate * x) / frequency;
+        value = target + decay * (x * c + v * s);
+        velocity = decay * (frequency * (v * c - x * s) - rate * (x * c + v * s));
+    }
+    if (std::abs(value - target) < .0005f && std::abs(velocity) < .005f) {
         value = target;
         velocity = 0;
         return false;
@@ -68,12 +77,26 @@ bool Spring::step(Clock::time_point now, bool animate, float rate) {
     return true;
 }
 
-bool Spring::to(float goal, Clock::time_point now, bool animate, float rate) {
+bool Spring::to(float goal, Clock::time_point now, bool animate, float omega, float damping) {
     if (goal != target) {
-        step(now, animate, rate);
+        step(now, animate, omega, damping);
         target = goal;
     }
-    return step(now, animate, rate);
+    return step(now, animate, omega, damping);
+}
+
+bool Swell::update(bool hover, bool down, Clock::time_point now, bool animate, Point at) {
+    if (down && press.target == 0) { contact = at; }
+    const float goal = hover || down ? 1.f : 0.f;
+    const bool x = width.to(goal, now, animate, 17, .42f);
+    const bool y = height.to(goal, now, animate, 12, .34f);
+    const bool pressed = press.to(down ? 1.f : 0.f, now, animate);
+    if (!down && !pressed) { contact = {}; }
+    return x || y || pressed;
+}
+
+Point Swell::expansion() const {
+    return {1.3f * width.value + 1.5f * press.value, 1.3f * height.value + 1.5f * press.value};
 }
 
 Stage::Stage(Application& app, bool opaque)
@@ -161,14 +184,14 @@ void Stage::makeFilter() {
         invalidate();
     });
     filter->set_renderer(
-        [this, press = Spring{}](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State s, const auto&) mutable {
+        [this, swell = Swell{}](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State s, const auto&) mutable {
             const auto [x, y, w, h] = c.bounds();
             const auto& a = app_.appearance();
             const bool open = filter->expanded();
-            if (press.to(s.pressed || open ? .84f : s.hovered ? .28f : 0, now_, animate_)) {
+            if (swell.update(s.hovered, s.pressed || open, now_, animate_, contact(c.viewport_bounds(), s))) {
                 request(c.viewport_bounds());
             }
-            plate(draw, trigger_, {w, h}, h / 2, press.value, .38f);
+            plate(draw, trigger_, {w, h}, h / 2, .38f, swell);
             const unsigned color = a.highContrast ? a.colors.buttonText : solid_ ? 0xffffff : 0x161c30;
             auto* ink = draw.solid_brush(color);
             auto* dc = draw.context().get();
@@ -209,7 +232,7 @@ void Stage::arrangeFilter() {
     const float scale = app_.appearance().textScale;
     filter->set_popup_presentation(
         {.minimumRowHeight = 36 * scale, .padding = 13, .paintHost = [this](ScopedSurfaceDraw& draw, Size size) {
-             plate(draw, menu_, size, 18, 0, .45f);
+             plate(draw, menu_, size, 18, .45f);
          }});
     filter->set_preferred_size({82 + 76 * scale, std::max(60.f, 34 * scale)});
 }
@@ -435,14 +458,14 @@ void Stage::paint(ScopedSurfaceDraw& draw) {
     const auto update = draw.update_bounds();
     if (update.left <= 0 && update.top <= 0 && update.right >= b.width - .01f && update.bottom >= b.height - .01f) {
         const float old = scroll_.value;
-        if (scroll_.step(now_, animate_, 14)) {
+        if (scroll_.step(now_, animate_, 18.5f, .758f)) {
             request({0, 0, b.width, b.height});
         } else {
             scroll_.value = scroll_.target = std::fmod(scroll_.target, 3.f);
         }
         dirty_ |= old != scroll_.value;
         const float nightBefore = dusk_.value;
-        if (dusk_.step(now_, animate_, 17)) {
+        if (dusk_.step(now_, animate_, 22.4f, .758f)) {
             request({0, 0, b.width, b.height});
         }
         dirty_ |= nightBefore != dusk_.value;
@@ -451,13 +474,19 @@ void Stage::paint(ScopedSurfaceDraw& draw) {
     dc->DrawBitmap(scene_.bitmap());
 }
 
-void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, float pressure, float tint) {
+Point Stage::contact(Rect r, ui::State s) const {
+    if (s.focusVisible || !r.contains(pointer_.x, pointer_.y)) { return {}; }
+    return {pointer_.x - r.x - r.width / 2, pointer_.y - r.y - r.height / 2};
+}
+
+void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, float tint, const Swell& swell) {
     auto* dc = draw.context().get();
     const auto& a = app_.appearance();
     const float w = size.width, h = size.height;
-    const float inset = 6 + 1.5f * pressure;
+    const auto [growX, growY] = swell.expansion();
+    const float inset = 6 - growY;
     if (solid_) {
-        const D2D1_ROUNDED_RECT r{{inset, inset, w - inset, h - inset}, radius, radius};
+        const D2D1_ROUNDED_RECT r{{6 - growX, inset, w - 6 + growX, h - inset}, radius, radius};
         dc->FillRoundedRectangle(r, draw.solid_brush(a.highContrast ? a.colors.buttonFace : 0x323443));
         dc->DrawRoundedRectangle(r, draw.solid_brush(a.highContrast ? a.colors.buttonText : 0x6c7083));
         return;
@@ -469,8 +498,11 @@ void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, 
     const float dy = (pointer_.y - y - h * .5f) / (h * .5f);
     const bool follows = material_ == glass::Material::liquid || material_ == glass::Material::hybrid;
     const bool hot = follows && std::abs(dx) <= 1 && std::abs(dy) <= 1;
-    glass::Lens spec{{x, y, w, h}, radius, inset, 1, 1, hot ? dx : -.6f, hot ? dy : -1, pressure, tint};
+    glass::Lens spec{{x, y, w, h}, radius + growY, inset, 1, 1, hot ? dx : -.6f, hot ? dy : -1,
+                     swell.press.value, tint, growX - growY};
     spec.material = material_;
+    spec.contactX = swell.contact.x;
+    spec.contactY = swell.contact.y;
     spec.lightMix = hot ? std::min(1.f, std::hypot(dx, dy) * 3) : 0;
     if (tile.serial != serial_ || !(spec == tile.shape)) {
         glass_.refract(tile.layer, scene_, spec);
@@ -499,37 +531,38 @@ std::shared_ptr<ui::Button> Stage::button(std::wstring name, std::function<void(
     button->set_tooltip(name);
     button->set_cursor(Cursor::hand);
     auto tile = std::make_shared<Tile>();
-    button->set_renderer([this, icon, tile, spring = Spring{}](ScopedSurfaceDraw& draw, const ui::Control& c,
+    button->set_renderer([this, icon, tile, swell = Swell{}](ScopedSurfaceDraw& draw, const ui::Control& c,
                                                                ui::State s, const auto&) mutable {
         const auto [x, y, w, h] = c.bounds();
         const bool standalone = &c == resetButton.get();
-        if (spring.to(s.pressed ? 1.f : s.hovered ? .3f : 0, now_, animate_)) {
+        if (swell.update(s.hovered, s.pressed, now_, animate_, contact(c.viewport_bounds(), s))) {
             request(c.viewport_bounds());
         }
         const auto& a = app_.appearance();
+        const auto grow = swell.expansion();
         unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;
         if (standalone) {
-            plate(draw, *tile, {w, h}, h / 2, spring.value, .32f);
+            plate(draw, *tile, {w, h}, h / 2, .32f, swell);
             if (!solid_) {
                 color = 0x182038;
             }
-        } else if (spring.value > 0) {
+        } else if (grow.x > 0 || grow.y > 0) {
             auto* dc = draw.context().get();
-            dc->FillEllipse({{w / 2, h / 2}, 20, 20},
+            dc->FillEllipse({{w / 2, h / 2}, 19 + grow.x, 19 + grow.y},
                             draw.solid_brush(a.highContrast ? a.colors.highlight : 0xffffff,
-                                             a.highContrast ? 1 : std::min(1.f, .35f * spring.value)));
+                                             a.highContrast ? 1 : std::clamp(.11f * grow.x, 0.f, 1.f)));
             if (a.highContrast) {
                 color = a.colors.highlightText;
             }
         }
-        symbol(draw, icon, {w / 2, h / 2}, (standalone ? 20 : 18) - 2 * spring.value, draw.solid_brush(color));
+        symbol(draw, icon, {w / 2, h / 2}, (standalone ? 20 : 18) + .6f * grow.y, draw.solid_brush(color));
         focus(draw, {w, h}, s);
     });
     return button;
 }
 
 void Stage::toolbar(ScopedSurfaceDraw& draw, Size size) {
-    plate(draw, bar_, size, size.height / 2, 0, -.64f);
+    plate(draw, bar_, size, size.height / 2, -.64f);
     auto* dc = draw.context().get();
     const auto& a = app_.appearance();
     const unsigned color = a.highContrast ? a.colors.buttonText : 0xffffff;
@@ -564,7 +597,7 @@ std::optional<LRESULT> Viewer::on_message(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_SETTINGCHANGE) {
         stage_->settings();
     }
-    if (msg == WM_MOUSEMOVE) {
+    if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN) {
         stage_->point(pointer_position(lp));
     }
     if (msg == WM_MOUSELEAVE) {

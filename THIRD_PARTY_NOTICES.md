@@ -2,7 +2,8 @@
 
 The Vista renderer adapts the glass materials and lighting from
 [liquid-glass](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9/src/components/liquid-glass)
-(engine.ts and glass-surface.tsx). The native implementation uses HLSL,
+(engine.ts and glass-surface.tsx). The button springs use controls/glass/physics.ts.
+The native implementation uses HLSL,
 Direct3D 11 mipmaps and a Composia scene as its backdrop.
 
 ~~~

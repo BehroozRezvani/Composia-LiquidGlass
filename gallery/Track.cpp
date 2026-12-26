@@ -8,7 +8,7 @@ void Stage::track(ScopedSurfaceDraw& draw, const ui::Control& control, ui::State
     const Element* frame = &control == brightness.get() ? control.parent() : &control;
     const auto b = frame->bounds();
     const float w = b.width, h = b.height, y = h * .5f;
-    if (track.press.to(state.pressed ? 1.f : state.hovered ? .32f : 0, now_, animate_, 25)) {
+    if (track.press.to(state.pressed ? 1.f : state.hovered ? .32f : 0, now_, animate_, 33, .758f)) {
         request(frame->viewport_bounds());
     }
     const float press = std::clamp(track.press.value, 0.f, 1.f);
@@ -47,7 +47,8 @@ void Stage::track(ScopedSurfaceDraw& draw, const ui::Control& control, ui::State
             const float rx = (toggle ? 13.f : 16.f) + 2 * press + 5 * stretch;
             const float ry = toggle ? 13 + press - 1.8f * stretch : 11 + 3 * press;
             glass_.refract(track.thumb, track.base,
-                           {rect, ry, 20 - ry, 1.15f, .32f, -.5f, -1, press, toggle ? .46f : .19f, rx - ry - 2});
+                           {rect, ry, 20 - ry, 1.15f, .32f, -.5f, -1, press, toggle ? .46f : .19f, rx - ry - 2,
+                            glass::Material::liquid, 10, 0});
             track.revision = bar_.revision;
             track.position = position;
             track.pressure = press;
