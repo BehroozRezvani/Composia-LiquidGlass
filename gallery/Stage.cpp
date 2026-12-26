@@ -311,6 +311,16 @@ bool Stage::on_pointer(const PointerEvent& e) {
     return true;
 }
 
+void Stage::cycleMaterial() {
+    switch (material_) {
+    case glass::Material::hybrid: material_ = glass::Material::frosted; break;
+    case glass::Material::frosted: material_ = glass::Material::clear; break;
+    case glass::Material::clear: material_ = glass::Material::liquid; break;
+    case glass::Material::liquid: material_ = glass::Material::hybrid; break;
+    }
+    invalidate();
+}
+
 bool Stage::on_key(const KeyEvent& e) {
     if (!e.down || e.alt || e.control) {
         return false;
@@ -351,7 +361,7 @@ void Stage::backdrop(Size size, float scale) {
         for (int i = base; i <= base + (offset > 0); ++i) {
             auto& art = prints_[indexOf(i)];
             if (!art.bitmap()) {
-                glass_.paint(art, {1440, 960}, 1, [&](auto& dc) { landscape(dc, indexOf(i)); });
+                glass_.paint(art, {1440, 960}, 1, [&](auto& dc) { landscape(dc, indexOf(i)); }, false);
             }
         }
     }
@@ -457,8 +467,11 @@ void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, 
     const float x = m._31 - origin_.x, y = m._32 - origin_.y;
     const float dx = (pointer_.x - x - w * .5f) / (w * .5f);
     const float dy = (pointer_.y - y - h * .5f) / (h * .5f);
-    const bool hot = std::abs(dx) <= 1 && std::abs(dy) <= 1;
+    const bool follows = material_ == glass::Material::liquid || material_ == glass::Material::hybrid;
+    const bool hot = follows && std::abs(dx) <= 1 && std::abs(dy) <= 1;
     glass::Lens spec{{x, y, w, h}, radius, inset, 1, 1, hot ? dx : -.6f, hot ? dy : -1, pressure, tint};
+    spec.material = material_;
+    spec.lightMix = hot ? std::min(1.f, std::hypot(dx, dy) * 3) : 0;
     if (tile.serial != serial_ || !(spec == tile.shape)) {
         glass_.refract(tile.layer, scene_, spec);
         tile.serial = serial_;
@@ -532,6 +545,11 @@ Viewer::Viewer(Application& app, const std::shared_ptr<Stage>& stage)
           app, L"Vista", 1000, 680, std::make_shared<ui::PopupHost>(stage),
           Options{.style = {}, .frame = Frame::resizable_borderless, .corners = Corners::round, .shadow = true}),
       stage_(stage) {
+    shortcuts_ = on_key_preview([this](const KeyEvent& e) {
+        if (e.key != 'M' || !e.down || e.alt || e.control) { return false; }
+        if (!(e.keyData & (1 << 30))) { stage_->cycleMaterial(); }
+        return true;
+    });
     set_frame_hit_test([this](Point p) -> LRESULT {
         return p.y < 64 && elements().hit_test(p) == stage_.get() ? HTCAPTION : HTCLIENT;
     });

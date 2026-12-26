@@ -28,15 +28,17 @@ Scroll with the mouse wheel or step between scenes with the arrows or Page Up
 and Page Down. Drag the sun slider to adjust brightness or use the moon
 switch for night mode. Choose Original, Amber, Glacial or Noir from the glass
 menu. Escape cancels the selection. The round arrow resets the view. Tab
-moves between controls.
+moves between controls. Press M to cycle through Hybrid (the default),
+Frosted, Clear and Liquid.
 
 ## Rendering
 
 The scene and the glass share a GPU texture. The pixel shader bends the
-background using a curved bevel, samples nearby colors for reflections and
-moves the highlights with the pointer. The effect is limited to the
+background at the rim and reflects nearby colors. Hybrid and Frosted filter
+the scene before adjusting its tones. Clear preserves fine detail, and Liquid
+emphasizes the bend and the directional highlights. The effect is limited to the
 illustrated scene inside this window. It doesn't capture the desktop.
 
 This is an independent experiment, unaffiliated with Apple.
 
-[MIT License](LICENSE)
+[MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

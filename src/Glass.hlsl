@@ -1,4 +1,4 @@
-// One oversized triangle covers the destination tile.
+// Material and lighting adapted from liquid-glass. See THIRD_PARTY_NOTICES.md.
 float4 vertex(uint index : SV_VertexID) : SV_Position {
     return float4(index == 1 ? 3 : -1, index == 2 ? -3 : 1, 0, 1);
 }
@@ -9,76 +9,217 @@ cbuffer Glass : register(b0) {
     float2 light;
     float pressure, tint;
     float widening;
+    uint material;
+    float frost, lightMix;
+    float reflection;
     float2 texel;
     float scale;
 };
 
+static const uint Liquid = 0, Hybrid = 1, Frosted = 2, Clear = 3;
 Texture2D backdrop : register(t0);
 SamplerState linearClamp : register(s0);
 
-float3 sampleScene(float2 p) {
-    return backdrop.SampleLevel(linearClamp, p * texel, 0).rgb;
+float3 scene(float2 p, float lod = 0) {
+    return backdrop.SampleLevel(linearClamp, p * texel, lod).rgb;
 }
 
-// Eight surrounding samples keep the center legible while diffusing high frequencies.
-float3 diffuse(float2 p, float spread) {
-    float2 a = float2(spread, 0);
-    float2 b = float2(.707, .707) * spread;
-    return (sampleScene(p) * 4 + sampleScene(p+a) + sampleScene(p-a) +
-        sampleScene(p+a.yx) + sampleScene(p-a.yx) +
-        sampleScene(p+b) + sampleScene(p-b) +
-        sampleScene(p+float2(b.x,-b.y)) + sampleScene(p+float2(-b.x,b.y))) / 12;
+float luma(float3 c) { return dot(c, float3(.2126, .7152, .0722)); }
+float peak(float3 c) { return max(max(c.r, c.g), c.b); }
+float chroma(float3 c) { return peak(c) + peak(-c); }
+float square(float x) { return x * x; }
+
+float cover(float d) { return 1 - smoothstep(-.8, .8, d * scale); }
+
+float hairline(float d, float width) {
+    float edge = 7 * (cover(d - width * .173) + cover(d - width * .827)) + 16 * cover(d - width * .5);
+    return max(edge / 30 - cover(d), 0);
+}
+
+// Gather the blurred scene before tone mapping. Mip filtering covers the space
+// between the spiral samples even when a DIP spans several device pixels.
+float3 diffuse(float2 p, float sigma, bool dark) {
+    sigma = max(.001, sigma);
+    float lod = max(log2(sigma * scale * .8) - .5, 0);
+    float gamma = dark ? .8 : 1.4;
+    float3 sum = 0;
+    float total = 0;
+    [unroll] for (int i = 0; i < 32; ++i) {
+        float f = i + .5;
+        float r = sqrt(f / 32) * 2.5;
+        float a = f * 2.39996323;
+        float w = exp(-.5 * r * r);
+        float2 offset = r * float2(cos(a), sin(a));
+        sum += pow(max(scene(p + sigma * offset, lod), 0), gamma) * w;
+        total += w;
+    }
+    return pow(max(sum / total, 0), 1 / gamma);
+}
+
+float profile(float within, float band) {
+    float t = saturate(within / max(.001, band));
+    return 1 - sqrt(t * (2 - t));
+}
+
+float3 face(float2 p, float2 n, float d, float halfMin) {
+    bool dark = tint < 0;
+    bool bare = material == Clear;
+    float band = min(20, halfMin * (bare ? .72 : .5));
+    float bend = profile(max(0, -d), band);
+    float2 pull = n * min(bare ? 1.3 * halfMin : halfMin, 60) * depth * bend;
+    float2 at = p - pull;
+    float3 result;
+    if (bare) {
+        float2 split = .22 * bend * pull;
+        result = float3(scene(at + split).r, scene(at).g, scene(at - split).b);
+        // Keep untinted glass clear. Control ink needs a light or dark backing.
+        float y = luma(result);
+        result = lerp(result, 1, saturate(1.7 * tint) * (1 - .5 * y));
+        result /= 1 + saturate(-tint) * 2.3 * y;
+    } else {
+        float3 c = diffuse(at, frost, dark);
+        float y = luma(c);
+        float lift = dark ? 30.0 / 255 : 128.0 / 255;
+        float gain = dark ? (material == Hybrid ? .62 : .83) : .55;
+        float curve = dark ? (material == Hybrid ? .34 : .405) : .06;
+        float saturation = (dark ? 1.3 : 1.2) * (1 - .38 * smoothstep(.12, .72, chroma(c)));
+        c = saturate(lift + y * (gain - curve * y) + (c - y) * saturation);
+        if (d > -1) {
+            float outer = max(16, halfMin * .5) * profile(-d, max(16, halfMin * .4));
+            c = lerp(c, diffuse(p + n * outer, frost, dark), .6 * saturate(1 + d));
+        }
+        result = c;
+    }
+    return result;
+}
+
+float3 finishFace(float3 c, float2 p, float2 n, float d, float halfMin) {
+    bool dark = tint < 0;
+    bool bare = material == Clear;
+    float within = max(0, -d);
+    float follow = material == Hybrid ? lightMix : 0;
+    float2 aim = lerp(float2(0, -1), light, follow);
+    float facing = dot(n, aim / max(.001, length(aim)));
+    float bump = smoothstep(0, 7, within) * (1 - smoothstep(7, 18, within));
+    c *= 1 - .019 * (max(0, facing) * bump + (1 - abs(facing)) * (1 - smoothstep(5, 17, within)));
+    float shine = bare ? (dark ? .22 : .165) : (dark ? .275 : .198);
+    if (material == Hybrid) shine *= 1.5;
+    float highlight = pow(abs(facing), 3) * lerp(1, facing > 0 ? 2.8 : .6, follow);
+    float mask = max(cover(d), .0001);
+    c += (1 - c) * (dark ? .0825 : .099) * highlight * saturate(1 - within / 6);
+    c = saturate(c + shine * highlight * hairline(-d, 1.02) / mask);
+
+    // A bright neighbour can cast its colour into the inside of the rim.
+    float reach = min(bare ? 5 : 12, .6 * halfMin);
+    if (within < reach) {
+        float2 edge = p - n * d;
+        float2 ray = n * 60;
+        float lod = bare ? 0 : log2(max(1, frost * 1.6 * scale));
+        float3 farColor = scene(edge + ray, lod);
+        float3 nearby = max(.42 * scene(edge + .33 * ray, lod) + .34 * scene(edge + .66 * ray, lod)
+                            + .24 * farColor, .62 * farColor);
+        float3 delta = max(nearby - scene(edge, lod), 0);
+        float amount = bare ? .55 : rsqrt(.05 + peak(delta));
+        float wash = .3 * square(1 - within / reach) + .76 * hairline(-d, 1.2) / mask;
+        c += (1 - c) * delta * amount * smoothstep(.008, .075, chroma(nearby)) * wash * reflection;
+    }
+    return c;
+}
+
+float3 patch(float2 p, float2 across, float lod) {
+    return .4 * scene(p, lod) + .3 * (scene(p + across, lod) + scene(p - across, lod));
+}
+
+// The mirror looks farther away towards the edge. Compare both sides so
+// uniform scenery keeps its tint, even under a bright sky.
+float3 mirror(float3 c, float2 p, float2 n, float d, float halfMin, float rim, float strength) {
+    float reach = clamp(halfMin * 1.1, 24, 96);
+    float into = saturate(-d / (.58 * halfMin));
+    if (into >= 1 || reflection <= 0) return c;
+    float2 edge = p - n * d;
+    float2 across = float2(-n.y, n.x) * reach * .7;
+    float lod = log2(max(1, reach * .5 * scale));
+    float3 seen = 0, under = 0;
+    [unroll] for (int i = 0; i < 3; ++i) {
+        float ahead = reach * (1 - into) * (.4 + .3 * i);
+        float weight = i == 0 ? .25 : i == 1 ? .35 : .4;
+        seen += patch(edge + n * ahead, across, lod) * weight;
+        under += patch(edge - n * min(ahead, halfMin), across, lod) * weight;
+    }
+    float3 delta = (seen - under) * 1.8;
+    float3 hue = delta / max(.0001, peak(abs(delta)));
+    float band = .7 * (1 - into) * smoothstep(0, 1.8, -d);
+    float amount = saturate(max(rim, band) * strength * reflection) * saturate(peak(abs(delta)));
+    c *= 1 - max(-hue, 0) * amount * .65;
+    return c + max(saturate(under + hue) - c, 0) * amount;
+}
+
+float3 liquidLight(float3 c, float2 p, float2 n, float d, float halfMin, float bevel, float strength) {
+    float up = saturate(-n.y), down = saturate(n.y);
+    float left = saturate(-n.x), right = saturate(n.x);
+    float facing = dot(n, light / max(.001, length(light)));
+    float aim = .9 * square(saturate(facing)) + .55 * square(saturate(-facing));
+    float studio = .9 * right * right + .2 * down * down + .55 * left * left;
+    float width = max(1.1 / scale, 1);
+    float rim = 1 - smoothstep(0, 1.6 * width, abs(d + 1.8 * width));
+    float edge = saturate(1 + d / bevel);
+    float fresnel = pow(saturate(1 - sqrt(saturate(1 - edge * edge))), 6);
+    float ring = exp(-square((d / bevel + .45) / .26));
+    float shade = 1 - .15 * strength * ring * (.9 * right + .5 * up + .4 * left + .3 * down);
+    shade *= 1 - .2 * strength * left * smoothstep(-.73, -.13, d / bevel);
+    c *= pow(saturate(shade), 1 / 2.2);
+    c += strength * (.55 * rim * lerp(studio, aim, lightMix) + .35 * fresnel * lerp(right, saturate(facing), lightMix));
+    c += strength * .08 * float3(1, .92, .86) * down * smoothstep(.72, .98, edge);
+    return mirror(c, p, n, d, halfMin, rim, strength);
+}
+
+float3 liquid(float2 p, float2 n, float d, float bevel) {
+    float edge = saturate(1 - smoothstep(0, bevel, -d));
+    float2 bend = -n * depth * bevel * (1.15 + .5 * pressure) * pow(edge, 1.6);
+    float lod = blur * lerp(.35, 2.2, pow(edge, 1.3));
+    lod = max(0, lod + log2(scale));
+    float2 at = p + bend;
+    float2 split = bend * .042;
+    float3 c = float3(scene(at + split, lod).r, scene(at, lod).g, scene(at - split, lod).b);
+    c *= pow(saturate(1 - float3(1, 1, .72) * .18 * saturate(-n.y) * edge), 1 / 2.2);
+    float y = luma(c);
+    c = lerp(c, float3(.88, .93, 1), saturate(.16 + max(0, tint) * (1 - .45 * y)));
+    return c / (1 + saturate(-tint) * 2.3 * y);
+}
+
+// Rounded box distance and outward normal in DIPs.
+float3 field(float2 local, float2 halfSize, float r) {
+    float2 q = abs(local) - halfSize + r;
+    float2 corner = max(q, 0);
+    float len = length(corner);
+    float2 outward = len > 0 ? corner / max(len, .0001) : (q.x > q.y ? float2(1,0) : float2(0,1));
+    return float3(sign(local) * outward, len + min(max(q.x, q.y), 0) - r);
 }
 
 float4 lens(float4 position : SV_Position) : SV_Target {
-    float2 p = position.xy / scale;
-    float2 local = p - extent * .5;
-    float2 halfSize = extent * .5 - inset;
-    halfSize.x += widening;
-    float r = min(radius, min(halfSize.x, halfSize.y));
-    float2 q = abs(local) - halfSize + r;
-    float2 corner = max(q, 0);
-    float d = length(corner) + min(max(q.x,q.y), 0) - r;
-    float2 normal = sign(local) * (max(q.x, q.y) > 0 ?
-        corner / max(length(corner), .0001) : (q.x > q.y ? float2(1,0) : float2(0,1)));
-    float mask = saturate(.5 - d * scale);
-    float shadow = .27 * exp(-max(0, d - normal.y * 2) * .53) *
-        saturate((inset - d) * .6);
-    // A thin caustic borrows the colour of the surface opposite this edge.
-    float3 spill = sampleScene(origin + p - normal * min(r, 14.0)) *
-        (.28 * saturate(normal.y) * exp(-abs(d - 2.0)) * shadow);
-    if (mask == 0) return float4(spill, shadow);
-
-    // Rounded bevel, with an almost flat center. Refract a view ray from
-    // air into glass (n = 1.48) and intersect the plane behind the lens.
-    float bevel = min(20, r * .86);
-    float slope = saturate(1 + d / max(bevel, .1));
-    float3 n = float3(normal * slope, sqrt(saturate(1 - slope*slope)));
-    float3 ray = refract(float3(0,0,-1), n, 1 / 1.48);
-    float2 bend = ray.xy / max(.1, -ray.z) * bevel * (1.53 + .5 * pressure) * depth;
-    float2 at = origin + p + bend;
-    float3 color = diffuse(at, blur * (2.6 - slope * 1.4));
-    float2 fringe = bend * .045;
-    color.r = lerp(color.r, sampleScene(at + fringe).r, .48);
-    color.b = lerp(color.b, sampleScene(at - fringe).b, .48);
-
-    // Tinted transmission, a reflected strip of neighbouring scenery and
-    // grazing highlights. Keep the shadow outside the premultiplied edge.
-    float3 reflected = sampleScene(origin + p + normal * (5 + 18 * slope));
-    float fresnel = .04 + .96 * pow(1 - n.z, 3);
-    float facing = dot(normal, light / max(.001, length(light)));
-    float rim = exp(-abs(d + .65) * 1.45);
-    float glint = pow(abs(facing), 5);
-    // Darken bright content behind white symbols. Light lenses do the reverse
-    // for dark text without losing the colour of the illustration.
-    float luminance = dot(color,float3(.213,.715,.072));
-    float veil = .16 + pressure * .12 + max(0,tint) * (1 - .45 * luminance);
-    color = lerp(color, float3(.88,.93,1), saturate(veil));
-    color /= 1 + saturate(-tint) * 2.3 * luminance;
-    color = lerp(color, reflected, .42 * fresnel);
-    color += (.04 + .34 * glint) * pow(slope, 3);
-    color += rim * (.32 + .54 * glint) + .13 * exp(-abs(d + 3.3) * .76) * saturate(-facing);
-    color += .045 * saturate(.5 - local.y / extent.y);
-    float alpha = mask + (1 - mask) * shadow;
-    return float4(saturate(color) * mask + (1 - mask) * spill, alpha);
+    float2 local = position.xy / scale - extent * .5;
+    float2 halfSize = extent * .5 - inset + float2(widening, 0);
+    float halfMin = max(.01, min(halfSize.x, halfSize.y));
+    float r = min(radius, halfMin);
+    float3 shape = field(local, halfSize, r);
+    float2 n = shape.xy;
+    float d = shape.z;
+    float2 p = origin + position.xy / scale;
+    float mask = cover(d);
+    bool liquidRim = material == Liquid || (material == Hybrid && tint < 0);
+    float shadow = .22 * exp(-max(0, d - n.y * 2) * .53) * saturate((inset - d) * .6);
+    if (!liquidRim && abs(d) < 2) {
+        float weight = material == Clear ? .34 : tint < 0 ? .46 : .38;
+        float side = lerp(1, tint < 0 ? 0 : .3, abs(n.y));
+        shadow += (1 - shadow) * hairline(d, .85) * min(.9, weight * side / max(.35, luma(scene(p))));
+    }
+    if (mask == 0) return float4(0, 0, 0, shadow);
+    float bevel = max(.1, min(20, r * .86));
+    float3 c;
+    [branch] if (material == Liquid) c = liquid(p, n, d, bevel);
+    else c = face(p, n, d, halfMin);
+    if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, material == Hybrid ? .6 : 1);
+    else c = finishFace(c, p, n, d, halfMin);
+    c = lerp(c, 1, .10 * saturate(pressure));
+    return float4(saturate(c) * mask, mask + (1 - mask) * shadow);
 }

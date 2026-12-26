@@ -102,6 +102,16 @@ void gallery(Application& app, bool preview) {
     stage->still = true;
     ElementTree tree{std::make_shared<ui::PopupHost>(stage)};
     render(app, tree, 1000, 680, 96, preview ? L"Vista.png" : nullptr);
+    check(stage->material() == glass::Material::hybrid, "Default glass");
+    for (auto kind : {glass::Material::frosted, glass::Material::clear, glass::Material::liquid,
+                      glass::Material::hybrid}) {
+        stage->cycleMaterial();
+        check(stage->material() == kind, "Cycle glass");
+        const auto name = kind == glass::Material::clear ? L"Clear.png" :
+                          kind == glass::Material::liquid ? L"Liquid.png" :
+                          kind == glass::Material::frosted ? L"Frosted.png" : nullptr;
+        render(app, tree, 1000, 680, 96, preview ? name : nullptr);
+    }
     check(tree.pointer({.kind = PointerEvent::Kind::wheel, .position = {200, 200}, .wheelDelta = -1}), "Wheel");
     check(stage->destination() > 0, "No scroll");
     render(app, tree, 1000, 680, 96, preview ? L"Scroll.png" : nullptr);

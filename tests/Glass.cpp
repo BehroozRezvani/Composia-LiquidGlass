@@ -25,6 +25,54 @@ Pixel pixel(GraphicsDevice& graphics, const Layer& layer, UINT x, UINT y) {
     return value;
 }
 
+void materials(GraphicsDevice& graphics) {
+    Renderer glass{graphics};
+    Layer image, output;
+    Lens spec{{0, 0, 512, 80}, 34};
+    for (float scale : {1.f, 1.5f, 2.f}) {
+        glass.paint(image, {512, 80}, scale, [](auto& dc) {
+            dc.Clear(D2D1::ColorF(0x000000u));
+            wil::com_ptr<ID2D1SolidColorBrush> ink;
+            THROW_IF_FAILED(dc.CreateSolidColorBrush(D2D1::ColorF(0xffffff), ink.put()));
+            dc.FillRectangle({128, 0, 256, 80}, ink.get());
+            for (float x = 256; x < 512; x += 16) {
+                dc.FillRectangle({x, 0, x + 8, 80}, ink.get());
+            }
+        });
+        const auto red = [&](UINT x) {
+            return int(pixel(graphics, output, UINT(x * scale), UINT(40 * scale)).r);
+        };
+        for (auto material : {Material::hybrid, Material::frosted, Material::clear, Material::liquid}) {
+            spec.material = material;
+            spec.tint = material == Material::liquid || material == Material::clear ? 0 : -.64f;
+            glass.refract(output, image, spec);
+            const int fine = red(388) - red(396);
+            const int broad = red(192) - red(64);
+            std::cout << "scale " << scale << ", material " << int(material) << ", broad " << broad
+                      << ", fine " << fine << '\n';
+            if (material == Material::clear || material == Material::liquid) {
+                check(fine > 190 && broad > 190, "Lost sharp contrast in transparent glass");
+                if (material == Material::clear) {
+                    spec.tint = -.64f;
+                    glass.refract(output, image, spec);
+                    check(red(192) < 110, "White icons lost contrast on clear glass");
+                    spec.tint = .32f;
+                    glass.refract(output, image, spec);
+                    check(red(64) >= 135, "Dark labels lost contrast on clear glass");
+                }
+            } else {
+                check(std::abs(fine) < 10 && broad > 60, "Frost lost broad shapes or aliased fine stripes");
+                if (material == Material::hybrid) {
+                    check(red(192) < 110, "Hybrid toolbar lost white icon contrast");
+                }
+                spec.tint = .38f;
+                glass.refract(output, image, spec);
+                check(red(64) >= 126 && red(192) >= 250, "Light tone curve lost its range");
+            }
+        }
+    }
+}
+
 void optics(GraphicsDevice& graphics) {
     Renderer glass{graphics};
     Layer image, lens;
@@ -34,7 +82,8 @@ void optics(GraphicsDevice& graphics) {
             dc.Clear(D2D1::ColorF(0x050505));
             wil::com_ptr<ID2D1SolidColorBrush> ink;
             THROW_IF_FAILED(dc.CreateSolidColorBrush(D2D1::ColorF(0xe00000), ink.put()));
-            dc.FillRectangle({46, 0, 59, 96}, ink.get());
+            // Center the stripe on the refracted ray, well clear of the flat sample.
+            dc.FillRectangle({52, 0, 65, 96}, ink.get());
         });
         const auto sample = [&](int x, int y) {
             return pixel(graphics, lens, static_cast<UINT>(x * scale), static_cast<UINT>(y * scale));
@@ -50,10 +99,12 @@ void optics(GraphicsDevice& graphics) {
         const auto flat = sample(10, 40);
         check(lens.bitmap() == before, "Reallocated a matching tile");
         check(bent.r > flat.r + 65 && bent.r > bent.g + 60, "Lens did not bend the red stripe");
-        spec.lightX = 1;
+        // The liquid highlight is a thin line just inside the left rim.
+        const auto rim = sample(8, 40);
+        spec.lightX = -1;
         spec.lightY = 0;
         glass.refract(lens, image, spec);
-        check(sample(10, 40).g > flat.g + 8, "Highlight did not follow the light");
+        check(sample(8, 40).g > rim.g + 8, "Highlight did not follow the light");
         spec.widening = 3;
         glass.refract(lens, image, spec);
         check(lens.bitmap() == before && sample(4,40).a == 255, "Deformation resized the tile or lost its edge");
@@ -77,6 +128,7 @@ void optics(GraphicsDevice& graphics) {
 int main(int argc, char** argv) try {
     Application app{argc == 2 && std::string_view(argv[1]) == "--warp"};
     optics(app.graphics());
+    materials(app.graphics());
     app.close();
     return 0;
 } catch (const std::exception& error) {

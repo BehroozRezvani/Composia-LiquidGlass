@@ -47,6 +47,8 @@ public:
     void navigate(float pages);
     void reset();
     float destination() const { return scroll_.target; }
+    void cycleMaterial();
+    glass::Material material() const { return material_; }
     bool moving() const { return timer_.running(); }
     bool still{}; // Also used for deterministic offscreen rendering.
     std::shared_ptr<ui::Dropdown> filter;
@@ -82,6 +84,7 @@ private:
     Size view_{};
     Clock::time_point now_{};
     Spring scroll_;
+    glass::Material material_{glass::Material::hybrid};
     Tile bar_, trigger_, menu_;
     Connection filterChanged_;
     Track nightTrack_, exposure_;
@@ -101,5 +104,6 @@ public:
 private:
     std::optional<LRESULT> on_message(UINT, WPARAM, LPARAM) override;
     std::shared_ptr<Stage> stage_;
+    Connection shortcuts_;
 };
 } // namespace vista

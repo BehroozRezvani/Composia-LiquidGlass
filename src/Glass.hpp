@@ -2,17 +2,26 @@
 
 #include <composia/GraphicsDevice.hpp>
 #include <composia/Layout.hpp>
+#include <cstdint>
 #include <functional>
 
 namespace glass {
 
+enum class Material : std::uint32_t { liquid, hybrid, frosted, clear };
+
 // Bounds and radii are DIPs. The source rectangle includes room for a soft shadow.
 struct Lens {
     composia::layout::Rect bounds;
+    // Blur multiplies the liquid mip level at 96 DPI.
     float radius{}, inset{6}, depth{1}, blur{1};
     float lightX{-.5f}, lightY{-.8f}, pressure{}, tint{};
     // Widen the optical shape inside its tile, keeping the allocation stable.
     float widening{};
+    // Hybrid and frosted use the sign of tint to choose light or dark tones.
+    Material material{Material::liquid};
+    float frost{10}; // Standard deviation in DIPs.
+    float lightMix{1};
+    float reflection{1};
     bool operator==(const Lens&) const = default;
 };
 
@@ -26,6 +35,7 @@ public:
     ID2D1Bitmap1* bitmap() const noexcept { return bitmap_.get(); }
 private:
     friend class Renderer;
+    bool mipmaps_{};
     ID3D11Device5* device_{}; // Held alive by the texture views.
     wil::com_ptr<ID3D11RenderTargetView> target_;
     wil::com_ptr<ID3D11ShaderResourceView> view_;
@@ -39,10 +49,12 @@ public:
     explicit Renderer(composia::GraphicsDevice& device) : device_(device) {}
     // Supply an opaque image for refraction. Leave the drawing state balanced
     // and do not nest paints. The transform and DPI reset before every paint.
-    void paint(Layer&, composia::layout::Size, float scale, const std::function<void(ID2D1DeviceContext&)>&);
+    // Build a shared mip chain for glass. Skip it for artwork used only by Direct2D.
+    void paint(Layer&, composia::layout::Size, float scale,
+               const std::function<void(ID2D1DeviceContext&)>&, bool mipmaps = true);
     void refract(Layer& output, const Layer& source, Lens);
 private:
-    void prepare(Layer&, composia::layout::Size, float scale);
+    void prepare(Layer&, composia::layout::Size, float scale, bool mipmaps);
     void initialize();
     composia::GraphicsDevice& device_;
     wil::com_ptr<ID2D1DeviceContext> canvas_;
