@@ -53,6 +53,10 @@ void materials(GraphicsDevice& graphics) {
             if (material == Material::clear || material == Material::liquid) {
                 check(fine > 190 && broad > 190, "Lost sharp contrast in transparent glass");
                 if (material == Material::liquid) {
+                    const auto bottom = pixel(graphics, output, UINT(64 * scale), UINT(70 * scale));
+                    const auto shadow = pixel(graphics, output, UINT(64 * scale), UINT(75 * scale));
+                    check(bottom.r < 5, "Caustic spread too far into the face");
+                    check(shadow.a > 0 && shadow.a < 12, "Liquid shadow lost its soft falloff");
                     for (float tint : {-.6f, .6f}) {
                         spec.tint = tint;
                         glass.refract(output, image, spec);
@@ -199,11 +203,13 @@ void optics(GraphicsDevice& graphics) {
         check(lens.bitmap() == before, "Reallocated a matching tile");
         check(bent.r > flat.r + 65 && bent.r > bent.g + 60, "Lens did not bend the red stripe");
         // The liquid highlight is a thin line just inside the left rim.
-        const auto rim = sample(8, 40);
+        // On this small lens the line is about two device pixels from the boundary.
+        const auto rim = [&] { return pixel(graphics, lens, UINT(6 * scale) + 2, UINT(40 * scale)); };
+        const auto beforeLight = rim();
         spec.lightX = -1;
         spec.lightY = 0;
         glass.refract(lens, image, spec);
-        check(sample(8, 40).g > rim.g + 8, "Highlight did not follow the light");
+        check(rim().g > beforeLight.g + 8, "Highlight did not follow the light");
         spec.widening = 3;
         glass.refract(lens, image, spec);
         check(lens.bitmap() == before && sample(4,40).a == 255, "Deformation resized the tile or lost its edge");

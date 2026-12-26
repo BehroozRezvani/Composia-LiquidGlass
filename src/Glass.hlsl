@@ -134,13 +134,14 @@ float3 patch(float2 p, float2 across, float lod) {
 
 // The mirror looks farther away towards the edge. Compare both sides so
 // uniform scenery keeps its tint, even under a bright sky.
-float3 mirror(float3 c, float2 p, float2 n, float d, float halfMin, float rim, float strength) {
+float3 mirror(float3 c, float2 p, float2 n, float d, float halfMin, float rim, float strength,
+              float shine, float back) {
     float reach = clamp(halfMin * 1.1, 24, 96);
     float into = saturate(-d / (.58 * halfMin));
-    if (into >= 1 || reflection <= 0) return c;
+    if (into >= 1 || reflection <= 0) return c + shine;
     float2 edge = p - n * d;
     float2 across = float2(-n.y, n.x) * reach * .7;
-    float lod = log2(max(1, reach * .5 * scale));
+    float lod = log2(max(1, reach * scale));
     float3 seen = 0, under = 0;
     [unroll] for (int i = 0; i < 3; ++i) {
         float ahead = reach * (1 - into) * (.4 + .3 * i);
@@ -148,6 +149,12 @@ float3 mirror(float3 c, float2 p, float2 n, float d, float halfMin, float rim, f
         seen += patch(edge + n * ahead, across, lod) * weight;
         under += patch(edge - n * min(ahead, halfMin), across, lod) * weight;
     }
+    // The far edge picks up the colour of the surroundings. Leave
+    // neutral and very dark reflections white.
+    float high = peak(seen);
+    float3 bounce = lerp(1, seen / max(.001, high), smoothstep(.08, .5, high));
+    float3 rimColor = lerp(1, bounce, saturate(n.y) * .6);
+    c += lerp(rimColor, bounce * .6, back * .85) * shine;
     float3 delta = (seen - under) * 1.8;
     float3 hue = delta / max(.0001, peak(abs(delta)));
     float band = .7 * (1 - into) * smoothstep(0, 1.8, -d);
@@ -164,23 +171,30 @@ float3 overhead(float2 uv, float strength) {
 }
 
 float3 liquidLight(float3 c, float2 p, float2 n, float d, float halfMin, float bevel, float strength,
-                   float3 source) {
+                   float3 source, float y, float unit) {
     float up = saturate(-n.y), down = saturate(n.y);
     float left = saturate(-n.x), right = saturate(n.x);
     float facing = dot(n, source.xy / max(.001, length(source.xy)));
     float aim = .9 * square(saturate(facing)) + .55 * square(saturate(-facing));
-    float studio = .9 * right * right + .2 * down * down + .55 * left * left;
-    float width = max(1.1 / scale, 1);
+    float studio = .9 * right * right * exp(-square(y * 2)) + .2 * down * down + .55 * left * left;
+    float width = max(1.1 / scale, unit);
     float rim = 1 - smoothstep(0, 1.6 * width, abs(d + 1.8 * width));
-    float edge = saturate(1 + d / bevel);
-    float fresnel = pow(saturate(1 - sqrt(saturate(1 - edge * edge))), 6);
+    float t = saturate(-d / bevel);
+    float slope = 1 - pow(t, 1 / 1.4);
+    float height = sqrt(saturate(1 - slope * slope));
+    float fresnel = pow(saturate(1 - height), 6);
     float ring = exp(-square((d / bevel + .45) / .26));
     float shade = 1 - .15 * strength * ring * (.9 * right + .5 * up + .4 * left + .3 * down);
     shade *= 1 - .2 * strength * left * smoothstep(-.73, -.13, d / bevel);
+    float inner = smoothstep(-.19, -.024, d / bevel);
+    shade *= 1 - .22 * strength * inner * (up + left * .6 + right * .3 + down * .15);
     c *= pow(saturate(shade), 1 / 2.2);
-    c += strength * (.55 * rim * lerp(studio, aim, source.z) + .35 * fresnel * lerp(right, saturate(facing), source.z));
-    c += strength * .08 * float3(1, .92, .86) * down * smoothstep(.72, .98, edge);
-    return mirror(c, p, n, d, halfMin, rim, strength);
+    float lean = source.z * .4;
+    float shine = strength * (.55 * rim * lerp(studio, aim, lean) +
+                              .02 * fresnel * lerp(right, saturate(facing), lean));
+    c = mirror(c, p, n, d, halfMin, rim, strength, shine, lerp(left, saturate(-facing), lean));
+    c += strength * .08 * float3(1, .92, .86) * down * smoothstep(.72, .98, 1 - height);
+    return c;
 }
 
 // OneMoreThink defines the bevel, displacement and blur in a 120-unit
@@ -250,21 +264,40 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     float2 n = shape.xy;
     float d = shape.z;
     float2 p = origin + position.xy / scale;
-    float mask = cover(d);
+    float aa = max(fwidth(d), .0001);
+    float mask = material == Liquid ? 1 - smoothstep(-aa, aa, d) : cover(d);
     bool liquidRim = material == Liquid || material == Thumb || (material == Hybrid && tint < 0);
-    float shadow = .22 * exp(-max(0, d - n.y * 2) * .53) * saturate((inset - d) * .6);
-    if (material == Thumb) shadow *= pressure * saturate((extent.x * .5 - abs(local.x)) / 2.5);
+    float force = saturate(pressure) * (1 - share);
+    // On tall, tight-cornered panels the bevel is limited by the radius.
+    // Scale the pull, filtering and rim with that same bevel.
+    float designBevel = lerp(50.4, 62, force);
+    float unit = min(halfMin / 60, max(.1, r * 1.2) / designBevel);
+    float shadow = 0;
+    if (mask < 1) {
+        float fade = saturate((inset - d) * .6);
+        if (material == Thumb) {
+            shadow = .22 * exp(-max(0, d - n.y * 2) * .53) * fade * pressure *
+                     saturate((extent.x * .5 - abs(local.x)) / 2.5);
+        } else if (material == Liquid) {
+            float offset = lerp(11, 22, force) * n.y;
+            float soft = lerp(20.4, 34, force);
+            float nearShade = 1 - smoothstep(-6, soft, d / unit - offset);
+            float farShade = 1 - smoothstep(-10, soft * 1.5, d / unit - offset * 1.6);
+            float cast = (nearShade + farShade) * lerp(.066, .12, force) * smoothstep(-4, 14, d / unit);
+            shadow = (1 - pow(saturate(1 - cast), 1 / 2.2)) * fade * lerp(.08, 1, smoothstep(-.1, .9, uv.y));
+        } else {
+            float size = saturate((2 * halfMin - 64) / 96);
+            float offset = lerp(7, 8, size) * n.y;
+            float width = lerp(2.2, 12, size);
+            shadow = lerp(.012, .06, size) * fade * (1 - smoothstep(-2 * width, 2 * width, d - offset));
+        }
+    }
     if (!liquidRim && abs(d) < 2) {
         float weight = material == Clear ? .34 : tint < 0 ? .46 : .38;
         float side = lerp(1, tint < 0 ? 0 : .3, abs(n.y));
         shadow += (1 - shadow) * hairline(d, .85) * min(.9, weight * side / max(.35, luma(scene(p))));
     }
     if (mask == 0) return float4(0, 0, 0, shadow);
-    float force = saturate(pressure) * (1 - share);
-    // On tall, tight-cornered panels the bevel is limited by the radius.
-    // Scale the pull, filtering and rim with that same bevel.
-    float designBevel = lerp(50.4, 62, force);
-    float unit = min(halfMin / 60, max(.1, r * 1.2) / designBevel);
     float bevel = max(.1, unit * designBevel);
     float3 c;
     float3 source = lerp(float3(light, lightMix), float3(panelLight, saturate(length(panelLight) * 3)), share);
@@ -276,7 +309,7 @@ float4 lens(float4 position : SV_Position) : SV_Target {
         c = liquid(p, n, d, bevel, unit, force);
         c *= overhead(uv, pressure);
         float3 rest = lerp(1, float3(233, 235, 239) / 255, smoothstep(.45, 1, 1 + d / halfMin));
-        c = liquidLight(lerp(rest, c, pressure), p, n, d, halfMin, bevel, pressure, source);
+        c = liquidLight(lerp(rest, c, pressure), p, n, d, halfMin, bevel, pressure, source, uv.y, unit);
         return float4(saturate(c) * mask, mask + (1 - mask) * shadow);
     }
     [branch] if (material == Liquid) {
@@ -286,7 +319,7 @@ float4 lens(float4 position : SV_Position) : SV_Target {
         c = face(p, n, d, halfMin, dye);
         if (liquidRim) c *= overhead(uv, 1);
     }
-    if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, material == Hybrid ? .6 : 1, source);
+    if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, 1, source, uv.y, unit);
     else c = finishFace(c, p, n, d, halfMin, source);
     float falloff = saturate(1 - length(local - contact) / clamp(max(lightExtent.x, lightExtent.y) * .9, 36, 180));
     c = lerp(c, 1, (tint < 0 ? .16 : .3) * saturate(pressure) * falloff * (1 - share));
