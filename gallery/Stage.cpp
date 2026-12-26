@@ -125,8 +125,7 @@ Stage::Stage(Application& app, bool opaque)
     auto lane = std::make_shared<Panel>(
         [this, last = ui::State{}](ScopedSurfaceDraw& draw, Size) mutable {
             const auto state = brightness->state();
-            if (state.focusVisible != last.focusVisible || state.pressed != last.pressed ||
-                state.hovered != last.hovered) {
+            if (state.focusVisible != last.focusVisible || state.pressed != last.pressed) {
                 // Slider damage covers the hit region. The focus ring and thumb
                 // also reach into the lane's two end caps.
                 const auto laneBounds = brightness->parent()->viewport_bounds();
@@ -149,7 +148,7 @@ Stage::Stage(Application& app, bool opaque)
     night = std::make_shared<ui::Toggle>(L"Night mode");
     night->set_tooltip(L"Night mode");
     night->set_renderer([this](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State state, const auto&) {
-        track(draw, c, state, nightTrack_, std::clamp(dusk_.value, 0.f, 1.f));
+        track(draw, c, state, nightTrack_, night->checked() ? 1.f : 0.f);
     });
     nightChanged_ = night->on_change([this](bool checked) {
         dusk_.last = Clock::now();
@@ -339,6 +338,7 @@ void Stage::cycleMaterial() {
     case glass::Material::hybrid: material_ = glass::Material::frosted; break;
     case glass::Material::frosted: material_ = glass::Material::clear; break;
     case glass::Material::clear: material_ = glass::Material::liquid; break;
+    case glass::Material::thumb:
     case glass::Material::liquid: material_ = glass::Material::hybrid; break;
     }
     invalidate();

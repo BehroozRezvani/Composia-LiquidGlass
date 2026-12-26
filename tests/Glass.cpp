@@ -73,6 +73,22 @@ void materials(GraphicsDevice& graphics) {
     }
 }
 
+void thumb(GraphicsDevice& graphics) {
+    Renderer glass{graphics};
+    Layer image, output;
+    glass.paint(image, {44, 40}, 1, [](auto& dc) { dc.Clear(D2D1::ColorF(0x102040)); });
+    Lens spec{{0, 0, 44, 40}, 10, 10};
+    spec.material = Material::thumb;
+    glass.refract(output, image, spec);
+    auto* tile = output.bitmap();
+    check(pixel(graphics, output, 22, 20).r == 255, "Resting thumb is not white");
+    spec.pressure = 1;
+    spec.widening = 8;
+    glass.refract(output, image, spec);
+    const auto center = pixel(graphics, output, 22, 20);
+    check(tile == output.bitmap() && center.b > center.r + 30, "Pressed thumb lost the track");
+}
+
 void optics(GraphicsDevice& graphics) {
     Renderer glass{graphics};
     Layer image, lens;
@@ -129,6 +145,7 @@ int main(int argc, char** argv) try {
     Application app{argc == 2 && std::string_view(argv[1]) == "--warp"};
     optics(app.graphics());
     materials(app.graphics());
+    thumb(app.graphics());
     app.close();
     return 0;
 } catch (const std::exception& error) {

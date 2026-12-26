@@ -89,12 +89,40 @@ void clippedFeedback(Application& app, ElementTree& tree, Stage& stage) {
         draw.finish();
     }
     const auto b = stage.brightness->viewport_bounds();
-    tree.pointer({PointerEvent::Kind::move, {b.x + 20, b.y + 20}});
+    tree.pointer({PointerEvent::Kind::down, {b.x + 20, b.y + 20}, PointerEvent::Button::left});
     const RECT inside{LONG(b.x), LONG(b.y), LONG(b.x + b.width), LONG(b.y + b.height)};
     ScopedSurfaceDraw draw{surface, graphics, 96, inside};
     tree.paint(draw);
     draw.finish();
     check(stage.moving(), "A clipped slider update did not request both end caps");
+    tree.pointer({PointerEvent::Kind::up, {b.x + 20, b.y + 20}, PointerEvent::Button::left});
+}
+
+void knobs() {
+    using namespace std::chrono_literals;
+    const auto t = Clock::now();
+    for (bool toggle : {false, true}) {
+        Knob knob;
+        const float span = toggle ? 22.f : 139.f;
+        check(!knob.update(0, false, toggle, span, t, true), "Knob moved on first paint");
+        const auto flat = knob.lens(22, 25, toggle);
+        check(knob.update(1, !toggle, toggle, span, t + 1s, true), "Knob skipped takeoff");
+        check(knob.update(1, !toggle, toggle, span, t + 1075ms, true), "Stopped mid-travel");
+        check(knob.travel.value > 0 && knob.travel.value < 1, "No travel smoothing");
+        check(toggle ? knob.strain == 0 : knob.strain > 0, "Unexpected velocity stretch");
+        const auto crossing = knob.lens(22, 25, toggle);
+        check(crossing.pressure > 0 && crossing.depth > flat.depth && crossing.inset < flat.inset,
+              "Moving lens did not swell and clear");
+        knob.update(1, true, toggle, span, t + 1250ms, true);
+        check(toggle ? knob.travel.value > 1 : knob.travel.value <= 1, "Wrong travel damping");
+        const auto large = knob.lens(22, 25, toggle);
+        check(large.inset > large.widening && large.bounds == flat.bounds, "Deformation clipped the thumb");
+        knob.update(1, false, toggle, span, t + 2s, true);
+        check(!knob.update(1, false, toggle, span, t + 4s, true) && knob.lens(22, 25, toggle) == flat,
+              "Knob failed to settle");
+        check(!knob.update(0, false, toggle, span, t + 5s, false) && knob.travel.value == 0,
+              "Reduced motion delayed a value");
+    }
 }
 
 void gallery(Application& app, bool preview) {
@@ -131,6 +159,7 @@ void gallery(Application& app, bool preview) {
     const float center = b.x + b.width * .65f;
     check(tree.pointer({Kind::down, {center, b.y + 20}, Button::left}), "Slider press");
     check(std::abs(stage->brightness->value() - 65) < .01, "Thumb and pointer coordinates differ");
+    render(app, tree, 1000, 680, 96, preview ? L"Pressed.png" : nullptr);
     tree.pointer({Kind::move, {b.x + b.width + 35, b.y + 20}});
     check(stage->brightness->value() == 100, "Slider lost capture");
     tree.pointer({Kind::up, {b.x + b.width + 35, b.y + 20}, Button::left});
@@ -190,6 +219,7 @@ int main(int argc, char** argv) try {
     DXGI_ADAPTER_DESC desc{};
     THROW_IF_FAILED(adapter->GetDesc(&desc));
     std::wcout << desc.Description << L'\n';
+    knobs();
     gallery(app, command == "--preview");
     if (app.appearance().animations && !app.appearance().highContrast) {
         auto stage = std::make_shared<Stage>(app, false);

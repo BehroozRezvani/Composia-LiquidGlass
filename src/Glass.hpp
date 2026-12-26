@@ -7,11 +7,12 @@
 
 namespace glass {
 
-enum class Material : std::uint32_t { liquid, hybrid, frosted, clear };
+enum class Material : std::uint32_t { liquid, hybrid, frosted, clear, thumb };
 
 // Bounds and radii are DIPs. The source rectangle includes room for a soft shadow.
 struct Lens {
     composia::layout::Rect bounds;
+    // Depth scales the bend, or gives the absolute pull in DIPs for a thumb.
     // Blur multiplies the liquid mip level at 96 DPI.
     float radius{}, inset{6}, depth{1}, blur{1};
     float lightX{-.5f}, lightY{-.8f}, pressure{}, tint{};

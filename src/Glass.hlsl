@@ -16,7 +16,7 @@ cbuffer Glass : register(b0) {
     float2 texel;
 };
 
-static const uint Liquid = 0, Hybrid = 1, Frosted = 2, Clear = 3;
+static const uint Liquid = 0, Hybrid = 1, Frosted = 2, Clear = 3, Thumb = 4;
 Texture2D backdrop : register(t0);
 SamplerState linearClamp : register(s0);
 
@@ -174,13 +174,17 @@ float3 liquidLight(float3 c, float2 p, float2 n, float d, float halfMin, float b
 }
 
 float3 liquid(float2 p, float2 n, float d, float bevel) {
-    float edge = saturate(1 - smoothstep(0, bevel, -d));
-    float2 bend = -n * depth * bevel * (1.15 + .5 * pressure) * pow(edge, 1.6);
+    bool thumb = material == Thumb;
+    float edge = saturate(1 - smoothstep(0, thumb ? .35 * bevel : bevel, -d));
+    float pull = thumb ? depth : depth * bevel * (1.15 + .5 * pressure);
+    float2 bend = -n * pull * pow(edge, 1.6);
     float lod = blur * lerp(.35, 2.2, pow(edge, 1.3));
+    if (thumb) lod = lerp(4, lod, pressure);
     lod = max(0, lod + log2(scale));
     float2 at = p + bend;
-    float2 split = bend * .042;
+    float2 split = bend * .042 * (thumb ? pressure : 1);
     float3 c = float3(scene(at + split, lod).r, scene(at, lod).g, scene(at - split, lod).b);
+    if (thumb) return c;
     c *= pow(saturate(1 - float3(1, 1, .72) * .18 * saturate(-n.y) * edge), 1 / 2.2);
     float y = luma(c);
     c = lerp(c, float3(.88, .93, 1), saturate(.16 + max(0, tint) * (1 - .45 * y)));
@@ -206,8 +210,9 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     float d = shape.z;
     float2 p = origin + position.xy / scale;
     float mask = cover(d);
-    bool liquidRim = material == Liquid || (material == Hybrid && tint < 0);
+    bool liquidRim = material == Liquid || material == Thumb || (material == Hybrid && tint < 0);
     float shadow = .22 * exp(-max(0, d - n.y * 2) * .53) * saturate((inset - d) * .6);
+    if (material == Thumb) shadow *= pressure * saturate((extent.x * .5 - abs(local.x)) / 2.5);
     if (!liquidRim && abs(d) < 2) {
         float weight = material == Clear ? .34 : tint < 0 ? .46 : .38;
         float side = lerp(1, tint < 0 ? 0 : .3, abs(n.y));
@@ -216,6 +221,18 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     if (mask == 0) return float4(0, 0, 0, shadow);
     float bevel = max(.1, min(20, r * .86));
     float3 c;
+    // The resting thumb is a flat white pill. Pressure exposes the moving
+    // track beneath it and brings up the rim, dispersion and caustic.
+    [branch] if (material == Thumb) {
+        bevel = halfMin * lerp(.84, 62.0 / 60, pressure);
+        c = liquid(p, n, d, bevel);
+        float2 uv = local / halfSize;
+        float top = (1 - smoothstep(-.05, .75, uv.y)) * (1 - uv.x * .12) * .18 + .02;
+        c *= pow(saturate(1 - float3(1, 1, .72) * top * pressure), 1 / 2.2);
+        float3 rest = lerp(1, float3(233, 235, 239) / 255, smoothstep(.45, 1, 1 + d / halfMin));
+        c = liquidLight(lerp(rest, c, pressure), p, n, d, halfMin, bevel, pressure);
+        return float4(saturate(c) * mask, mask + (1 - mask) * shadow);
+    }
     [branch] if (material == Liquid) c = liquid(p, n, d, bevel);
     else c = face(p, n, d, halfMin);
     if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, material == Hybrid ? .6 : 1);

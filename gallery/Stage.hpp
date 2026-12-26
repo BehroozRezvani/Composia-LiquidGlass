@@ -33,11 +33,20 @@ struct Swell {
     Point expansion() const;
 };
 
+struct Knob {
+    static constexpr float sliderUnit = .154f;
+    Spring travel, press;
+    float strain{};
+    bool update(float value, bool held, bool toggle, float span, Clock::time_point, bool animate);
+    glass::Lens lens(float x, float y, bool toggle) const;
+};
+
 struct Track {
     glass::Layer base, thumb;
-    Spring press;
+    Knob knob;
+    glass::Lens shape{};
     std::uint64_t revision{};
-    float position{}, pressure{};
+    float position{};
 };
 
 struct Tile {
