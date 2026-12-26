@@ -11,7 +11,9 @@ cbuffer Glass : register(b0) {
     float widening;
     uint material;
     float frost, lightMix;
-    float2 contact;
+    float4 anchor, panel;
+    float panelRadius, softness, neck, panelTint;
+    float2 panelLight, contact;
     float reflection, scale;
     float2 texel;
 };
@@ -61,7 +63,7 @@ float profile(float within, float band) {
     return 1 - sqrt(t * (2 - t));
 }
 
-float3 face(float2 p, float2 n, float d, float halfMin) {
+float3 face(float2 p, float2 n, float d, float halfMin, float dye) {
     bool dark = tint < 0;
     bool bare = material == Clear;
     float band = min(20, halfMin * (bare ? .72 : .5));
@@ -74,8 +76,8 @@ float3 face(float2 p, float2 n, float d, float halfMin) {
         result = float3(scene(at + split).r, scene(at).g, scene(at - split).b);
         // Keep untinted glass clear. Control ink needs a light or dark backing.
         float y = luma(result);
-        result = lerp(result, 1, saturate(1.7 * tint) * (1 - .5 * y));
-        result /= 1 + saturate(-tint) * 2.3 * y;
+        result = lerp(result, 1, saturate(1.7 * dye) * (1 - .5 * y));
+        result /= 1 + saturate(-dye) * 2.3 * y;
     } else {
         float3 c = diffuse(at, frost, dark);
         float y = luma(c);
@@ -93,12 +95,12 @@ float3 face(float2 p, float2 n, float d, float halfMin) {
     return result;
 }
 
-float3 finishFace(float3 c, float2 p, float2 n, float d, float halfMin) {
+float3 finishFace(float3 c, float2 p, float2 n, float d, float halfMin, float3 source) {
     bool dark = tint < 0;
     bool bare = material == Clear;
     float within = max(0, -d);
-    float follow = material == Hybrid ? lightMix : 0;
-    float2 aim = lerp(float2(0, -1), light, follow);
+    float follow = material == Hybrid ? source.z : 0;
+    float2 aim = lerp(float2(0, -1), source.xy, follow);
     float facing = dot(n, aim / max(.001, length(aim)));
     float bump = smoothstep(0, 7, within) * (1 - smoothstep(7, 18, within));
     c *= 1 - .019 * (max(0, facing) * bump + (1 - abs(facing)) * (1 - smoothstep(5, 17, within)));
@@ -154,10 +156,11 @@ float3 mirror(float3 c, float2 p, float2 n, float d, float halfMin, float rim, f
     return c + max(saturate(under + hue) - c, 0) * amount;
 }
 
-float3 liquidLight(float3 c, float2 p, float2 n, float d, float halfMin, float bevel, float strength) {
+float3 liquidLight(float3 c, float2 p, float2 n, float d, float halfMin, float bevel, float strength,
+                   float3 source) {
     float up = saturate(-n.y), down = saturate(n.y);
     float left = saturate(-n.x), right = saturate(n.x);
-    float facing = dot(n, light / max(.001, length(light)));
+    float facing = dot(n, source.xy / max(.001, length(source.xy)));
     float aim = .9 * square(saturate(facing)) + .55 * square(saturate(-facing));
     float studio = .9 * right * right + .2 * down * down + .55 * left * left;
     float width = max(1.1 / scale, 1);
@@ -168,15 +171,15 @@ float3 liquidLight(float3 c, float2 p, float2 n, float d, float halfMin, float b
     float shade = 1 - .15 * strength * ring * (.9 * right + .5 * up + .4 * left + .3 * down);
     shade *= 1 - .2 * strength * left * smoothstep(-.73, -.13, d / bevel);
     c *= pow(saturate(shade), 1 / 2.2);
-    c += strength * (.55 * rim * lerp(studio, aim, lightMix) + .35 * fresnel * lerp(right, saturate(facing), lightMix));
+    c += strength * (.55 * rim * lerp(studio, aim, source.z) + .35 * fresnel * lerp(right, saturate(facing), source.z));
     c += strength * .08 * float3(1, .92, .86) * down * smoothstep(.72, .98, edge);
     return mirror(c, p, n, d, halfMin, rim, strength);
 }
 
-float3 liquid(float2 p, float2 n, float d, float bevel) {
+float3 liquid(float2 p, float2 n, float d, float bevel, float dye, float force) {
     bool thumb = material == Thumb;
     float edge = saturate(1 - smoothstep(0, thumb ? .35 * bevel : bevel, -d));
-    float pull = thumb ? depth : depth * bevel * (1.15 + .5 * pressure);
+    float pull = thumb ? depth : depth * bevel * (1.15 + .5 * force);
     float2 bend = -n * pull * pow(edge, 1.6);
     float lod = blur * lerp(.35, 2.2, pow(edge, 1.3));
     if (thumb) lod = lerp(4, lod, pressure);
@@ -187,8 +190,8 @@ float3 liquid(float2 p, float2 n, float d, float bevel) {
     if (thumb) return c;
     c *= pow(saturate(1 - float3(1, 1, .72) * .18 * saturate(-n.y) * edge), 1 / 2.2);
     float y = luma(c);
-    c = lerp(c, float3(.88, .93, 1), saturate(.16 + max(0, tint) * (1 - .45 * y)));
-    return c / (1 + saturate(-tint) * 2.3 * y);
+    c = lerp(c, float3(.88, .93, 1), saturate(.16 + max(0, dye) * (1 - .45 * y)));
+    return c / (1 + saturate(-dye) * 2.3 * y);
 }
 
 // Rounded box distance and outward normal in DIPs.
@@ -200,12 +203,43 @@ float3 field(float2 local, float2 halfSize, float r) {
     return float3(sign(local) * outward, len + min(max(q.x, q.y), 0) - r);
 }
 
+// Smooth union with the reference popup's peaked falloff. Differentiate
+// the varying softness too, so the reflection bends around the neck.
+float3 joined(float2 p, out float share) {
+    float2 local = p - anchor.xy - anchor.zw * .5;
+    float3 a = field(local, anchor.zw * .5, radius);
+    float3 b = field(p - panel.xy - panel.zw * .5, panel.zw * .5, panelRadius);
+    float width = max(neck, .001);
+    float x = local.x / width;
+    float falloff = sqrt(x * x + .04);
+    float k = max(.001, softness * exp(.2 - falloff));
+    share = saturate(.5 + .5 * (a.z - b.z) / k);
+    float3 shape = lerp(a, b, share);
+    float smoothness = k * share * (1 - share);
+    shape.z -= smoothness;
+    shape.x += smoothness * x / (width * falloff);
+    // Opposing normals cancel inside the bridge. Retain that falloff so
+    // the bend eases through zero instead of flipping at the midpoint.
+    shape.xy /= max(length(shape.xy), 1);
+    return shape;
+}
+
 float4 lens(float4 position : SV_Position) : SV_Target {
     float2 local = position.xy / scale - extent * .5;
     float2 halfSize = extent * .5 - inset + float2(widening, 0);
     float halfMin = max(.01, min(halfSize.x, halfSize.y));
     float r = min(radius, halfMin);
     float3 shape = field(local, halfSize, r);
+    float share = 0;
+    float2 lightExtent = extent;
+    if (anchor.z > 0) {
+        shape = joined(position.xy / scale, share);
+        float2 size = lerp(anchor.zw, panel.zw, share);
+        halfMin = min(size.x, size.y) * .5;
+        r = lerp(radius, panelRadius, share);
+        local = position.xy / scale - anchor.xy - anchor.zw * .5;
+        lightExtent = anchor.zw;
+    }
     float2 n = shape.xy;
     float d = shape.z;
     float2 p = origin + position.xy / scale;
@@ -221,23 +255,25 @@ float4 lens(float4 position : SV_Position) : SV_Target {
     if (mask == 0) return float4(0, 0, 0, shadow);
     float bevel = max(.1, min(20, r * .86));
     float3 c;
+    float3 source = lerp(float3(light, lightMix), float3(panelLight, saturate(length(panelLight) * 3)), share);
+    float dye = lerp(tint, panelTint, share);
     // The resting thumb is a flat white pill. Pressure exposes the moving
     // track beneath it and brings up the rim, dispersion and caustic.
     [branch] if (material == Thumb) {
         bevel = halfMin * lerp(.84, 62.0 / 60, pressure);
-        c = liquid(p, n, d, bevel);
+        c = liquid(p, n, d, bevel, dye, pressure * (1 - share));
         float2 uv = local / halfSize;
         float top = (1 - smoothstep(-.05, .75, uv.y)) * (1 - uv.x * .12) * .18 + .02;
         c *= pow(saturate(1 - float3(1, 1, .72) * top * pressure), 1 / 2.2);
         float3 rest = lerp(1, float3(233, 235, 239) / 255, smoothstep(.45, 1, 1 + d / halfMin));
-        c = liquidLight(lerp(rest, c, pressure), p, n, d, halfMin, bevel, pressure);
+        c = liquidLight(lerp(rest, c, pressure), p, n, d, halfMin, bevel, pressure, source);
         return float4(saturate(c) * mask, mask + (1 - mask) * shadow);
     }
-    [branch] if (material == Liquid) c = liquid(p, n, d, bevel);
-    else c = face(p, n, d, halfMin);
-    if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, material == Hybrid ? .6 : 1);
-    else c = finishFace(c, p, n, d, halfMin);
-    float falloff = saturate(1 - length(local - contact) / clamp(max(extent.x, extent.y) * .9, 36, 180));
-    c = lerp(c, 1, (tint < 0 ? .16 : .3) * saturate(pressure) * falloff);
+    [branch] if (material == Liquid) c = liquid(p, n, d, bevel, dye, pressure * (1 - share));
+    else c = face(p, n, d, halfMin, dye);
+    if (liquidRim) c = liquidLight(c, p, n, d, halfMin, bevel, material == Hybrid ? .6 : 1, source);
+    else c = finishFace(c, p, n, d, halfMin, source);
+    float falloff = saturate(1 - length(local - contact) / clamp(max(lightExtent.x, lightExtent.y) * .9, 36, 180));
+    c = lerp(c, 1, (tint < 0 ? .16 : .3) * saturate(pressure) * falloff * (1 - share));
     return float4(saturate(c) * mask, mask + (1 - mask) * shadow);
 }

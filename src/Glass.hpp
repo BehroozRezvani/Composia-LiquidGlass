@@ -9,6 +9,15 @@ namespace glass {
 
 enum class Material : std::uint32_t { liquid, hybrid, frosted, clear, thumb };
 
+// Optional second shape for a menu. Both rectangles are in tile-local DIPs.
+// A zero-width anchor leaves the standard single lens in place.
+struct Join {
+    composia::layout::Rect anchor{}, panel{};
+    float radius{}, softness{}, neck{}, tint{};
+    float lightX{}, lightY{}; // Normalized pointer offset within the resting panel.
+    bool operator==(const Join&) const = default;
+};
+
 // Bounds and radii are DIPs. The source rectangle includes room for a soft shadow.
 struct Lens {
     composia::layout::Rect bounds;
@@ -22,6 +31,7 @@ struct Lens {
     Material material{Material::liquid};
     float frost{10}; // Standard deviation in DIPs.
     float lightMix{1};
+    Join join{};
     float contactX{}, contactY{}; // Press location relative to the lens center, in DIPs.
     float reflection{1};
     bool operator==(const Lens&) const = default;

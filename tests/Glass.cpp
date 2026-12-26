@@ -89,6 +89,56 @@ void thumb(GraphicsDevice& graphics) {
     check(tile == output.bitmap() && center.b > center.r + 30, "Pressed thumb lost the track");
 }
 
+void bridge(GraphicsDevice& graphics) {
+    Renderer glass{graphics};
+    Layer image, output;
+    for (float scale : {1.f, 2.f}) {
+        glass.paint(image, {180, 180}, scale, [](auto& dc) {
+            dc.Clear(D2D1::ColorF(0x102040));
+            wil::com_ptr<ID2D1SolidColorBrush> ink;
+            THROW_IF_FAILED(dc.CreateSolidColorBrush(D2D1::ColorF(0xc05924), ink.put()));
+            dc.FillRectangle({0, 74, 180, 82}, ink.get());
+        });
+        Lens spec{{0, 0, 180, 180}, 24};
+        spec.material = Material::hybrid;
+        spec.join = {{20, 6, 140, 48}, {6, 66, 168, 108}, 18, 32, 34, .45f};
+        glass.refract(output, image, spec);
+        const auto alpha = [&](int x, int y) {
+            return pixel(graphics, output, UINT(x * scale), UINT(y * scale)).a;
+        };
+        check(alpha(90, 60) == 255 && alpha(32, 60) < 50, "Missing or full-width menu bridge");
+        auto* tile = output.bitmap();
+        spec.join.softness = 0;
+        glass.refract(output, image, spec);
+        check(output.bitmap() == tile && alpha(90, 60) < 50, "Menu did not detach in place");
+        check(alpha(90, 32) == 255 && alpha(90, 100) == 255, "Detached surface disappeared");
+
+        // When the neck has disappeared, the panel must match its own tile
+        // even if the trigger still has a different tint, light and pressure.
+        spec.tint = .38f;
+        spec.pressure = 1;
+        spec.lightX = -1;
+        spec.lightY = 0;
+        spec.join.lightY = -1;
+        Layer separate;
+        Lens panel{{0, 60, 180, 120}, 18};
+        panel.tint = .45f;
+        panel.lightX = 0;
+        panel.lightY = -1;
+        for (auto kind : {Material::hybrid, Material::frosted, Material::clear, Material::liquid}) {
+            spec.material = panel.material = kind;
+            glass.refract(output, image, spec);
+            glass.refract(separate, image, panel);
+            for (UINT y : {7u, 10u, 60u}) {
+                const auto a = pixel(graphics, output, UINT(90 * scale), UINT((y + 60) * scale));
+                const auto b = pixel(graphics, separate, UINT(90 * scale), UINT(y * scale));
+                check(std::abs(a.r - b.r) <= 1 && std::abs(a.g - b.g) <= 1 && std::abs(a.b - b.b) <= 1,
+                      "Menu lighting changed at handoff");
+            }
+        }
+    }
+}
+
 void optics(GraphicsDevice& graphics) {
     Renderer glass{graphics};
     Layer image, lens;
@@ -146,6 +196,7 @@ int main(int argc, char** argv) try {
     optics(app.graphics());
     materials(app.graphics());
     thumb(app.graphics());
+    bridge(app.graphics());
     app.close();
     return 0;
 } catch (const std::exception& error) {

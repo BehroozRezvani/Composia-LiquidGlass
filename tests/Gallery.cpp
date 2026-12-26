@@ -38,8 +38,9 @@ void save(const wchar_t* name, ID2D1Bitmap1& pixels) {
     THROW_IF_FAILED(encoder->Commit());
 }
 
-void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const wchar_t* file = nullptr,
-            bool grayscale = false) {
+std::uint32_t render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi,
+                     const wchar_t* file = nullptr, bool grayscale = false,
+                     std::optional<D2D1_POINT_2U> probe = {}) {
     using namespace winrt::Windows::Graphics::DirectX;
     auto& graphics = app.graphics();
     tree.set_viewport({w * 96.f / dpi, h * 96.f / dpi});
@@ -48,9 +49,9 @@ void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const
         {float(w), float(h)}, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
     ScopedSurfaceDraw draw{surface, graphics, dpi};
     tree.paint(draw);
-    if (!file && !grayscale) {
+    if (!file && !grayscale && !probe) {
         draw.finish();
-        return;
+        return 0;
     }
     auto* dc = draw.context().get();
     wil::com_ptr<ID2D1Bitmap1> copy;
@@ -75,6 +76,12 @@ void render(Application& app, ElementTree& tree, UINT w, UINT h, UINT dpi, const
     if (file) {
         save(file, *copy.get());
     }
+    if (!probe) { return 0; }
+    D2D1_MAPPED_RECT data;
+    THROW_IF_FAILED(copy->Map(D2D1_MAP_OPTIONS_READ, &data));
+    const auto value = reinterpret_cast<const std::uint32_t*>(data.bits + probe->y * data.pitch)[probe->x];
+    THROW_IF_FAILED(copy->Unmap());
+    return value;
 }
 
 void clippedFeedback(Application& app, ElementTree& tree, Stage& stage) {
@@ -123,6 +130,63 @@ void knobs() {
         check(!knob.update(0, false, toggle, span, t + 5s, false) && knob.travel.value == 0,
               "Reduced motion delayed a value");
     }
+}
+
+void menu(Application& app, bool preview) {
+    using namespace std::chrono_literals;
+    const auto start = Clock::now();
+    MenuMotion motion;
+    check(motion.update(true, start, true) && motion.opacity(0) == 0, "No menu takeoff");
+    motion.update(true, start + 60ms, true);
+    motion.update(true, start + 160ms, true);
+    const Rect anchor{6, 6, 140, 48}, panel{6, 66, 168, 158};
+    const auto joined = motion.shape(anchor, panel);
+    check(joined.softness > 0 && joined.panel.height < panel.height, "No stretching menu");
+    const float opening = motion.open.value;
+    motion.update(false, start + 160ms, true);
+    check(motion.open.value == opening, "Closing jumped to the fully open shape");
+    motion.update(false, start + 220ms, true);
+    check(motion.open.value < opening, "Menu failed to reverse");
+    motion.update(true, start + 220ms, true);
+    for (auto elapsed = 230ms; elapsed <= 720ms; elapsed += 10ms) {
+        motion.update(true, start + elapsed, true);
+    }
+    check(motion.opacity(0) > motion.opacity(3), "Menu rows did not fade in sequence");
+    check(!motion.update(true, start + 4s, true) && motion.opacity(3) == 1, "Menu failed to settle");
+    check(!motion.update(false, start + 4s, false) && motion.open.value == 0, "Reduced close animated");
+    check(!motion.update(true, start + 4s, false) && motion.opacity(3) == 1, "Reduced open hid rows");
+
+    auto now = start;
+    auto stage = std::make_shared<Stage>(app, false, [&] { return now; });
+    ElementTree tree{std::make_shared<ui::PopupHost>(stage)};
+    const auto frame = [&](Clock::duration elapsed, const wchar_t* file = nullptr) {
+        now = start + elapsed;
+        return render(app, tree, 780, 540, 96, preview ? file : nullptr, false, D2D1_POINT_2U{625, 100});
+    };
+    const auto scene = frame(0ms);
+    check(stage->filter->open(), "Open filter during animation test");
+    frame(10ms);
+    frame(70ms);
+    frame(190ms, L"Bridge.png");
+    check(tree.key({VK_ESCAPE, true}) && !stage->filter->expanded(), "Cancel during menu takeoff");
+    frame(195ms);
+    frame(250ms, L"Closing.png");
+    check(stage->filter->open(), "Reopen during close");
+    frame(255ms);
+    frame(360ms);
+    frame(530ms);
+    frame(600ms);
+    frame(720ms, L"Rows.png");
+    const auto open = frame(4s);
+    if (!app.appearance().highContrast) {
+        check(open != scene, "The open menu did not cover the scene");
+    }
+    check(tree.key({VK_DOWN, true}) && tree.key({VK_RETURN, true}) && stage->filter->selected() == 1,
+          "Select after reopening");
+    frame(4010ms);
+    frame(4050ms);
+    stage->filter->set_selected(0);
+    check(frame(6s) == scene, "Glass remained after the popup closed");
 }
 
 void gallery(Application& app, bool preview) {
@@ -220,6 +284,7 @@ int main(int argc, char** argv) try {
     THROW_IF_FAILED(adapter->GetDesc(&desc));
     std::wcout << desc.Description << L'\n';
     knobs();
+    menu(app, command == "--preview");
     gallery(app, command == "--preview");
     if (app.appearance().animations && !app.appearance().highContrast) {
         auto stage = std::make_shared<Stage>(app, false);

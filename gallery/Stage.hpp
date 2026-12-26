@@ -49,6 +49,16 @@ struct Track {
     float position{};
 };
 
+// The popup remains a native Composia list. Only the glass connecting it
+// to the trigger persists after the list is dismissed.
+struct MenuMotion {
+    Spring open, bridge{1, 1};
+    float reveal{};
+    bool update(bool expanded, Clock::time_point, bool animate);
+    float opacity(std::size_t row) const;
+    glass::Join shape(Rect anchor, Rect panel) const;
+};
+
 struct Tile {
     glass::Layer layer;
     glass::Lens shape{};
@@ -57,7 +67,8 @@ struct Tile {
 
 class Stage final : public Element {
 public:
-    explicit Stage(Application&, bool opaque);
+    using TimeSource = std::function<Clock::time_point()>;
+    explicit Stage(Application&, bool opaque, TimeSource = Clock::now);
     void settings();
     void point(Point);
     void navigate(float pages);
@@ -81,6 +92,11 @@ private:
     void request(Rect);
     Point contact(Rect, ui::State) const;
     void plate(ScopedSurfaceDraw&, Tile&, Size, float radius, float tint, const Swell& = {});
+    void updateMenu(ScopedSurfaceDraw&);
+    void menuSlice(ScopedSurfaceDraw&, Rect);
+    Point light(Rect) const;
+    void illuminate(glass::Lens&, Rect) const;
+    void renderTile(Tile&, const glass::Lens&);
     void focus(ScopedSurfaceDraw&, Size, ui::State);
     std::shared_ptr<ui::Button> button(std::wstring, std::function<void()>, wchar_t icon);
     void makeFilter();
@@ -91,6 +107,7 @@ private:
     void toolbar(ScopedSurfaceDraw&, Size);
 
     Application& app_;
+    TimeSource clock_;
     glass::Renderer glass_;
     glass::Layer scene_;
     std::array<glass::Layer, 3> prints_;
@@ -102,7 +119,11 @@ private:
     Clock::time_point now_{};
     Spring scroll_;
     glass::Material material_{glass::Material::hybrid};
-    Tile bar_, trigger_, menu_;
+    Tile bar_, trigger_, menu_, transition_;
+    Swell filterSwell_;
+    MenuMotion motion_;
+    Rect panel_{};
+    bool joining_{};
     Connection filterChanged_;
     Track nightTrack_, exposure_;
     Spring dusk_;

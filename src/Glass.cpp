@@ -11,7 +11,7 @@ struct alignas(16) Constants {
     Lens lens;
     float scale, dx, dy;
 };
-static_assert(sizeof(Constants) == 96);
+static_assert(sizeof(Constants) == 144);
 
 }
 

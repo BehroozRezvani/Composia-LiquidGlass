@@ -99,8 +99,9 @@ Point Swell::expansion() const {
     return {1.3f * width.value + 1.5f * press.value, 1.3f * height.value + 1.5f * press.value};
 }
 
-Stage::Stage(Application& app, bool opaque)
-    : Element({.kind = ElementLayout::Kind::canvas}), app_(app), glass_(app.graphics()), opaque_(opaque),
+Stage::Stage(Application& app, bool opaque, TimeSource clock)
+    : Element({.kind = ElementLayout::Kind::canvas}), app_(app), clock_(std::move(clock)),
+      glass_(app.graphics()), opaque_(opaque),
       timer_(app, [this] {
           const auto region = std::exchange(damage_, Rect{});
           invalidate(region);
@@ -151,7 +152,7 @@ Stage::Stage(Application& app, bool opaque)
         track(draw, c, state, nightTrack_, night->checked() ? 1.f : 0.f);
     });
     nightChanged_ = night->on_change([this](bool checked) {
-        dusk_.last = Clock::now();
+        dusk_.last = clock_();
         dusk_.target = checked ? 1.f : 0.f;
         invalidate();
     });
@@ -183,14 +184,15 @@ void Stage::makeFilter() {
         invalidate();
     });
     filter->set_renderer(
-        [this, swell = Swell{}](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State s, const auto&) mutable {
+        [this](ScopedSurfaceDraw& draw, const ui::Control& c, ui::State s, const auto&) {
             const auto [x, y, w, h] = c.bounds();
             const auto& a = app_.appearance();
             const bool open = filter->expanded();
-            if (swell.update(s.hovered, s.pressed || open, now_, animate_, contact(c.viewport_bounds(), s))) {
-                request(c.viewport_bounds());
+            if (!joining_) {
+                plate(draw, trigger_, {w, h}, h / 2, .38f, filterSwell_);
+            } else if (open) {
+                menuSlice(draw, c.viewport_bounds());
             }
-            plate(draw, trigger_, {w, h}, h / 2, .38f, swell);
             const unsigned color = a.highContrast ? a.colors.buttonText : solid_ ? 0xffffff : 0x161c30;
             auto* ink = draw.solid_brush(color);
             auto* dc = draw.context().get();
@@ -205,6 +207,8 @@ void Stage::makeFilter() {
     filter->set_row_renderer([this](ScopedSurfaceDraw& draw, std::size_t i, std::wstring_view text, Size size,
                                     ui::State s, const auto&) {
         const auto& a = app_.appearance();
+        const float opacity = motion_.opacity(i);
+        if (opacity == 0) { return; }
         const float w = size.width, h = size.height;
         auto* dc = draw.context().get();
         const bool active = s.selected || s.focused;
@@ -213,12 +217,10 @@ void Stage::makeFilter() {
         if (active || s.hovered) {
             dc->FillRoundedRectangle(
                 {{1, 1, w - 1, h - 1}, 10, 10},
-                draw.solid_brush(active ? (a.highContrast ? a.colors.highlight : 0x087dfa) : color, active ? 1.f
-                                                                                                    : a.highContrast
-                                                                                                        ? .22f
-                                                                                                        : .10f));
+                draw.solid_brush(active ? (a.highContrast ? a.colors.highlight : 0x087dfa) : color,
+                                 opacity * (active ? 1.f : a.highContrast ? .22f : .10f)));
         }
-        auto* ink = draw.solid_brush(color);
+        auto* ink = draw.solid_brush(color, opacity);
         if (filter->selected() == i) {
             symbol(draw, 0xE73E, {18, h / 2}, 13, ink);
         }
@@ -231,7 +233,11 @@ void Stage::arrangeFilter() {
     const float scale = app_.appearance().textScale;
     filter->set_popup_presentation(
         {.minimumRowHeight = 36 * scale, .padding = 13, .paintHost = [this](ScopedSurfaceDraw& draw, Size size) {
-             plate(draw, menu_, size, 18, .45f);
+             if (joining_) {
+                 menuSlice(draw, panel_);
+             } else {
+                 plate(draw, menu_, size, 18, .45f);
+             }
          }});
     filter->set_preferred_size({82 + 76 * scale, std::max(60.f, 34 * scale)});
 }
@@ -300,6 +306,9 @@ void Stage::on_layout_updated() {
 void Stage::point(Point position) {
     const auto old = pointer_;
     pointer_ = position;
+    if (filter->expanded() && (panel_.contains(old.x, old.y) || panel_.contains(position.x, position.y))) {
+        invalidate(panel_);
+    }
     for (auto* item : {static_cast<Element*>(dock_.get()), static_cast<Element*>(resetButton.get()),
                        static_cast<Element*>(filter.get())}) {
         const auto r = item->bounds();
@@ -311,7 +320,7 @@ void Stage::point(Point position) {
 
 void Stage::navigate(float pages) {
     if (scroll_.value == scroll_.target) {
-        scroll_.last = Clock::now();
+        scroll_.last = clock_();
     }
     scroll_.target += pages;
     dirty_ = true;
@@ -446,7 +455,7 @@ void Stage::paint(ScopedSurfaceDraw& draw) {
     origin_ = {m._31, m._32};
     float dpi, unused;
     dc->GetDpi(&dpi, &unused);
-    now_ = Clock::now();
+    now_ = clock_();
     const auto& a = app_.appearance();
     animate_ = !still && a.animations && !a.highContrast;
     const auto b = bounds();
@@ -472,6 +481,7 @@ void Stage::paint(ScopedSurfaceDraw& draw) {
     }
     backdrop({b.width, b.height}, dpi / 96);
     dc->DrawBitmap(scene_.bitmap());
+    updateMenu(draw);
 }
 
 Point Stage::contact(Rect r, ui::State s) const {
@@ -494,23 +504,40 @@ void Stage::plate(ScopedSurfaceDraw& draw, Tile& tile, Size size, float radius, 
     D2D1_MATRIX_3X2_F m;
     dc->GetTransform(&m);
     const float x = m._31 - origin_.x, y = m._32 - origin_.y;
+    glass::Lens spec{{x, y, w, h}, radius + growY, inset};
+    spec.pressure = swell.press.value;
+    spec.contactX = swell.contact.x;
+    spec.contactY = swell.contact.y;
+    spec.tint = tint;
+    spec.widening = growX - growY;
+    illuminate(spec, spec.bounds);
+    renderTile(tile, spec);
+    dc->DrawBitmap(tile.layer.bitmap());
+}
+
+Point Stage::light(Rect bounds) const {
+    const auto [x, y, w, h] = bounds;
     const float dx = (pointer_.x - x - w * .5f) / (w * .5f);
     const float dy = (pointer_.y - y - h * .5f) / (h * .5f);
     const bool follows = material_ == glass::Material::liquid || material_ == glass::Material::hybrid;
-    const bool hot = follows && std::abs(dx) <= 1 && std::abs(dy) <= 1;
-    glass::Lens spec{{x, y, w, h}, radius + growY, inset, 1, 1, hot ? dx : -.6f, hot ? dy : -1,
-                     swell.press.value, tint, growX - growY};
+    return follows && std::abs(dx) <= 1 && std::abs(dy) <= 1 ? Point{dx, dy} : Point{};
+}
+
+void Stage::illuminate(glass::Lens& spec, Rect bounds) const {
+    const auto [dx, dy] = light(bounds);
+    spec.lightX = dx;
+    spec.lightY = dy;
     spec.material = material_;
-    spec.contactX = swell.contact.x;
-    spec.contactY = swell.contact.y;
-    spec.lightMix = hot ? std::min(1.f, std::hypot(dx, dy) * 3) : 0;
+    spec.lightMix = std::min(1.f, std::hypot(dx, dy) * 3);
+}
+
+void Stage::renderTile(Tile& tile, const glass::Lens& spec) {
     if (tile.serial != serial_ || !(spec == tile.shape)) {
         glass_.refract(tile.layer, scene_, spec);
         tile.serial = serial_;
         tile.shape = spec;
         ++tile.revision;
     }
-    dc->DrawBitmap(tile.layer.bitmap());
 }
 
 void Stage::focus(ScopedSurfaceDraw& draw, Size size, ui::State s) {
