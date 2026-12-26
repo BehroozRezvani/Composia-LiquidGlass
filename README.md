@@ -1,14 +1,59 @@
-# Vista
+# Composia Liquid Glass
 
-A Liquid Glass prototype for [Composia](https://github.com/BehroozRezvani/Composia)
-on Windows. Scroll the scenery under the floating controls to see the lensing.
-The artwork is drawn locally with Direct2D.
+A Liquid Glass theme for [Composia](https://github.com/BehroozRezvani/Composia)
+on Windows. Buttons, menus and moving thumbs refract the content painted
+behind them using Direct2D and Direct3D 11.
 
-## Build
+## Installation
 
-Use [Composia's Windows toolchain](https://github.com/BehroozRezvani/Composia#requirements)
-with the Windows SDK shader compiler (`fxc`). From an x64 Visual Studio developer
-PowerShell with `VCPKG_ROOT` set to a vcpkg checkout, run
+After setting up Composia and creating your application target, add
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(ComposiaLiquidGlass
+    GIT_REPOSITORY https://github.com/BehroozRezvani/Composia-LiquidGlass.git
+    GIT_TAG 3e385a3c55167b608a88ced4b84e3b2f46d7c674)
+FetchContent_MakeAvailable(ComposiaLiquidGlass)
+target_link_libraries(my_app PRIVATE Composia::LiquidGlass)
+```
+
+The build uses your `Composia::Controls` target, an installed Composia 0.4 SDK,
+or the pinned source revision. Use revision `259a9cd` or later and the
+[Composia toolchain](https://github.com/BehroozRezvani/Composia#requirements)
+with the Windows SDK shader compiler (`fxc`).
+
+[Install with vcpkg](ports/README.md)
+
+## Usage
+
+Apply the theme before showing the window. Keep the same theme for controls
+you add later, including custom list rows.
+
+```cpp
+#include <composia/LiquidGlass.hpp>
+
+namespace glass = composia::liquidglass;
+
+glass::Theme theme{app.appearance()};
+theme.apply(window);
+theme.apply(*save, glass::ButtonStyle::accent);
+theme.apply(*night, glass::ToggleStyle::toggleSwitch);
+```
+
+The default material is `hybrid`. Pass `glass::Material::frosted`, `clear`,
+`liquid` or `opaque` as the second constructor argument to change it.
+Recreate and reapply the theme for appearance changes. High contrast and
+disabled transparency use opaque controls.
+
+Glass samples earlier drawing on the same opaque window surface. Use
+`composia::controls::PopupHost` for glass menus inside the window. Separate
+popup windows use solid colors. Native child windows, hosted compositor
+visuals and the desktop are outside the sampled surface. The theme sets
+the window's damage expander so nearby changes update reflections.
+
+## Vista
+
+From an x64 Visual Studio developer PowerShell with `VCPKG_ROOT` set, run
 
 ```powershell
 cmake -S . -B out/build -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release `
@@ -16,35 +61,17 @@ cmake -S . -B out/build -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYP
   -DVCPKG_TARGET_TRIPLET=x64-windows-static
 cmake --build out/build
 ctest --test-dir out/build --output-on-failure
-./out/build/vista.exe
+./out/build/vista.exe --controls
 ```
 
-Vista needs Composia 0.4 with draggable toggles (revision `ac448eb` or later).
-CMake uses an installed package or fetches the pinned revision. To use a
-local checkout instead, add `-DFETCHCONTENT_SOURCE_DIR_COMPOSIA=D:/path/to/Composia`
-to the configure command.
+To use a local Composia checkout, pass
+`-DFETCHCONTENT_SOURCE_DIR_COMPOSIA=D:/path/to/Composia` when configuring.
 
-Pass `--warp` to exercise software rendering or `--opaque` to turn off transparency.
+The [controls view](gallery/Controls.cpp) uses the public theme. Run Vista
+without arguments for the landscape demo. Scroll to change scenes, drag the
+sun slider or flick the moon switch. Escape cancels a drag. Press M to cycle
+materials. Use `--warp` for software rendering or `--opaque` for solid controls.
 
-## Controls
-
-Scroll with the mouse wheel or step between scenes with the arrows or Page Up
-and Page Down. Drag the sun slider to adjust brightness. Click the moon switch
-for night mode, or hold and drag it. Flick toward either end to snap there.
-Escape cancels a drag.
-
-Choose Original, Amber, Glacial or Noir from the glass menu. Escape cancels
-the selection. The round arrow resets the view. Tab moves between controls.
-Press M to cycle through Hybrid (the default), Frosted, Clear and Liquid.
-
-## Rendering
-
-The scene and the glass share a GPU texture. The pixel shader bends the
-background at the rim and reflects nearby colors. Hybrid and Frosted filter
-the scene before adjusting its tones. Clear preserves fine detail, and Liquid
-emphasizes the bend and the directional highlights. The effect is limited to the
-illustrated scene inside this window. It doesn't capture the desktop.
-
-This is an independent experiment, unaffiliated with Apple.
+This independent project is unaffiliated with Apple.
 
 [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
