@@ -64,6 +64,10 @@ void materials(GraphicsDevice& graphics) {
                 check(std::abs(fine) < 10 && broad > 60, "Frost lost broad shapes or aliased fine stripes");
                 if (material == Material::hybrid) {
                     check(red(192) < 110, "Hybrid toolbar lost white icon contrast");
+                    const auto upper = pixel(graphics, output, UINT(192 * scale), UINT(32 * scale));
+                    const auto lower = pixel(graphics, output, UINT(192 * scale), UINT(55 * scale));
+                    check(upper.r >= 89 && upper.r <= 94 && lower.r >= upper.r + 5,
+                          "Dark hybrid lost the reflection across the top of the lens");
                 }
                 spec.tint = .38f;
                 glass.refract(output, image, spec);
