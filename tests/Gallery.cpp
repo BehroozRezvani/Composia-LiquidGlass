@@ -154,20 +154,42 @@ void menu(Application& app, bool preview) {
     motion.update(true, start + 60ms, true);
     motion.update(true, start + 160ms, true);
     const Rect anchor{6, 6, 140, 48}, panel{6, 66, 168, 158};
+    const auto together = [&](const glass::Join& shape) {
+        return shape.softness > 2 * (shape.panel.y - shape.anchor.y - shape.anchor.height);
+    };
+    MenuMotion trace;
+    trace.update(true, start, true);
+    trace.update(true, start + 200ms, true);
+    const auto stretched = trace.shape(anchor, panel);
+    check(stretched.anchor.y > anchor.y + 4 && together(stretched), "Trigger did not follow the panel");
+    trace.update(true, start + 600ms, true);
+    check(together(trace.shape(anchor, panel)), "Bridge snapped early");
+    trace.update(true, start + 617ms, true);
+    check(!together(trace.shape(anchor, panel)), "Bridge failed to detach");
+    check(!trace.update(true, start + 1s, true) && trace.shape(anchor, panel).anchor == anchor,
+          "Settled trigger kept its pull");
+    trace.update(false, start + 1s, true);
+    trace.update(false, start + 1035ms, true);
+    check(std::abs(trace.opacity(0) - .5f) < .01f, "Closing labels did not fade");
+    trace.update(false, start + 1100ms, true);
+    check(trace.open > .99f && trace.opacity(0) == 0, "Close skipped the return path");
+    trace.update(false, start + 1300ms, true);
+    check(trace.open > .55f && trace.open < .59f, "Wrong closing pace");
+    check(!trace.update(false, start + 1383ms, true) && trace.open == 0, "Close did not finish");
     const auto joined = motion.shape(anchor, panel);
     check(joined.softness > 0 && joined.panel.height < panel.height, "No stretching menu");
-    const float opening = motion.open.value;
+    const float opening = motion.open;
     motion.update(false, start + 160ms, true);
-    check(motion.open.value == opening, "Closing jumped to the fully open shape");
+    check(motion.open == opening, "Closing jumped to the fully open shape");
     motion.update(false, start + 220ms, true);
-    check(motion.open.value < opening, "Menu failed to reverse");
+    check(motion.open < opening, "Menu failed to reverse");
     motion.update(true, start + 220ms, true);
     for (auto elapsed = 230ms; elapsed <= 720ms; elapsed += 10ms) {
         motion.update(true, start + elapsed, true);
     }
     check(motion.opacity(0) > motion.opacity(3), "Menu rows did not fade in sequence");
     check(!motion.update(true, start + 4s, true) && motion.opacity(3) == 1, "Menu failed to settle");
-    check(!motion.update(false, start + 4s, false) && motion.open.value == 0, "Reduced close animated");
+    check(!motion.update(false, start + 4s, false) && motion.open == 0, "Reduced close animated");
     check(!motion.update(true, start + 4s, false) && motion.opacity(3) == 1, "Reduced open hid rows");
 
     auto now = start;
@@ -198,10 +220,34 @@ void menu(Application& app, bool preview) {
     check(tree.key({VK_DOWN, true}) && tree.key({VK_RETURN, true}) && stage->filter->selected() == 1,
           "Select after reopening");
     frame(4010ms);
-    frame(4050ms);
+    frame(4050ms, L"Fade.png");
+    frame(4310ms, L"Return.png");
     stage->filter->set_selected(0);
     check(frame(6s) == scene, "Glass remained after the popup closed");
 }
+
+void keyboardMenu(Application& app) {
+    auto stage = std::make_shared<Stage>(app, false);
+    Viewer viewer{app, stage};
+    auto& tree = viewer.elements();
+    render(app, tree, 800, 540, 96);
+    // Give the hidden window the keyboard cue used in the real message loop.
+    SendMessageW(viewer.hwnd(), WM_KEYDOWN, VK_SHIFT, 0);
+    SendMessageW(viewer.hwnd(), WM_KEYUP, VK_SHIFT, 0);
+    check(viewer.focus_visible(), "Keyboard focus cue missing");
+    for (unsigned key : {VK_ESCAPE, VK_RETURN, VK_TAB}) {
+        check(tree.focus(stage->filter.get()), "Focus filter");
+        check(tree.key({VK_F4, true}) && stage->filter->expanded(), "Keyboard open");
+        render(app, tree, 800, 540, 96);
+        check(!stage->moving(), "Keyboard open animated");
+        tree.key({key, true});
+        check(!stage->filter->expanded(), "Keyboard dismissal failed");
+        if (key == VK_TAB) { check(!stage->filter->focused(), "Tab did not advance focus"); }
+        render(app, tree, 800, 540, 96);
+        check(!stage->moving(), "Keyboard close animated");
+    }
+}
+
 
 void gallery(Application& app, bool preview) {
     auto stage = std::make_shared<Stage>(app, false);
@@ -299,6 +345,7 @@ int main(int argc, char** argv) try {
     std::wcout << desc.Description << L'\n';
     knobs();
     menu(app, command == "--preview");
+    keyboardMenu(app);
     gallery(app, command == "--preview");
     if (app.appearance().animations && !app.appearance().highContrast) {
         auto stage = std::make_shared<Stage>(app, false);

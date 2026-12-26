@@ -17,32 +17,52 @@ Rect unite(Rect a, Rect b) {
 }
 
 // Adapted from liquid-glass glass-popup.tsx. See THIRD_PARTY_NOTICES.md.
+// Sample the opening in either direction. This keeps an interrupted close
+// continuous without retaining any frame history. Times are in seconds.
 bool MenuMotion::update(bool expanded, Clock::time_point now, bool animate) {
-    const bool changed = expanded != (open.target == 1);
-    const float dt = changed ? 0 : std::chrono::duration<float>(now - open.last).count();
-    const bool moving = expanded ? open.to(1, now, animate, 11, 1) : open.to(0, now, animate, 26, .7f);
-    const bool attached = !expanded || open.value < .1f;
-    const float speed = attached ? 28.f : bridge.value < .4f ? 16.f : 5.6f;
-    bool joining = bridge.to(attached ? 1.f : 0.f, now, animate, speed, 1);
-    if (!expanded && !moving) {
-        bridge = {1, 1, 0, now};
-        joining = false;
-    }
-    if (!expanded || open.value < .85f) {
-        reveal = 0;
+    constexpr float duration = 53.f / 60; // Last visible frame of the reference opening.
+    const float dt = expanded == opening ? std::max(0.f, std::chrono::duration<float>(now - last).count()) : 0;
+    last = now;
+    opening = expanded;
+    if (animate) {
+        time = std::clamp(time + dt * (expanded ? 1.f : -26.f / 11), 0.f, duration);
+        visibility = std::clamp(visibility + (expanded ? dt : -dt) / .07f, 0.f, 1.f);
     } else {
-        reveal = animate ? std::min(.4f, reveal + dt) : .4f;
+        time = expanded ? duration : 0;
+        visibility = expanded ? 1.f : 0.f;
     }
-    return moving || joining || (expanded && reveal < .4f);
+    if (time == 0 || time == duration) {
+        open = visibility = time == 0 ? 0.f : 1.f;
+        bridge = 0;
+        return expanded != (time == duration);
+    }
+
+    // Reproduce the 60 Hz stretch sequence at any refresh rate. The neck
+    // initially follows the trigger, then thins and snaps as the panel parts.
+    constexpr float release = 2.f / 60, snap = 37.f / 60;
+    open = 1 - (1 + 11 * time) * std::exp(-11 * time);
+    Spring neck{0, 1};
+    neck.advance(std::min(time, release), 28, 1);
+    if (time > release) {
+        neck.target = 0;
+        neck.advance(std::min(time, snap) - release, 5.6f, 1);
+        if (time > snap) { neck.advance(time - snap, 16, 1); }
+    }
+    bridge = std::clamp(neck.value, 0.f, 1.f);
+    return true;
+}
+
+float MenuMotion::pull() const {
+    return bridge * smooth(open / .6f);
 }
 
 float MenuMotion::opacity(std::size_t row) const {
-    return smooth((reveal - float(row) * .06f) / .22f);
+    return visibility * smooth((time - .30f - float(row) * .06f) / .22f);
 }
 
 glass::Join MenuMotion::shape(Rect anchor, Rect panel) const {
-    const float t = std::clamp(open.value, 0.f, 1.f);
-    const float b = std::clamp(bridge.value, 0.f, 1.f);
+    const float t = open;
+    const float b = bridge;
     const float dir = panel.y >= anchor.y ? 1.f : -1.f;
     const float edge = dir > 0 ? anchor.y + anchor.height : anchor.y;
     const float start = dir > 0 ? panel.y : panel.y + panel.height;
@@ -53,6 +73,11 @@ glass::Join MenuMotion::shape(Rect anchor, Rect panel) const {
     const float height = std::max(1.f, std::abs(farEdge - nearEdge));
     const float center = std::lerp(anchor.x + anchor.width / 2, panel.x + panel.width / 2, t);
     const float softness = 50 * b * smooth(dir * (farEdge - edge) / 90);
+    const float hold = pull();
+    anchor.x += 1.5f * hold;
+    anchor.y += (dir * 6 - 1) * hold;
+    anchor.width -= 3 * hold;
+    anchor.height += 2 * hold;
     return {anchor, {center - width / 2, (nearEdge + farEdge - height) / 2, width, height},
             std::min({18 * (1 + .8f * b), width / 2, height / 2}), softness,
             anchor.width * (.2f + .4f * b), .45f};
@@ -64,12 +89,15 @@ void Stage::updateMenu(ScopedSurfaceDraw& draw) {
     const Rect anchor = filter->viewport_bounds();
     if (expanded && filter->popup().parent()) {
         panel_ = filter->popup().parent()->viewport_bounds();
+        list_ = filter->popup().viewport_bounds();
+        if (!motion_.opening) { rows_ = {}; }
     }
     const auto bounds = unite(anchor, panel_);
     const auto drawClosing = [&] {
         if (!expanded) {
             draw.context()->DrawBitmap(transition_.layer.bitmap(),
                                        {bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height});
+            closingRows(draw);
         }
     };
 
@@ -80,18 +108,22 @@ void Stage::updateMenu(ScopedSurfaceDraw& draw) {
                           update.top <= std::max(0.f, bounds.y) + .01f &&
                           update.right >= std::min(view_.width, bounds.x + bounds.width) - .01f &&
                           update.bottom >= std::min(view_.height, bounds.y + bounds.height) - .01f;
-    const bool animate = animate_ && !solid_ && panel_.width > 12 && panel_.height > 12;
+    // Tab can move focus off the trigger before the first paint.
+    const auto* window = host_window();
+    const bool keyboard = window && window->focus_visible() && expanded != motion_.opening;
+    const bool animate = animate_ && !keyboard && !solid_ && panel_.width > 12 && panel_.height > 12;
     if (joining_ && animate && !complete && transition_.serial == serial_ && bounds == transition_.shape.bounds) {
         request(bounds);
         drawClosing();
         return;
     }
 
-    if (filterSwell_.update(state.hovered, state.pressed || expanded, now_, animate_, contact(anchor, state))) {
-        request(anchor);
-    }
     const bool wasJoining = joining_;
     joining_ = motion_.update(expanded, now_, animate);
+    const bool shut = !expanded && !joining_;
+    if (filterSwell_.update(state.hovered && shut, state.pressed && shut, now_, animate_, contact(anchor, state))) {
+        request(anchor);
+    }
     if (joining_ || (wasJoining && !complete)) { request(bounds); }
     if (!joining_) { return; }
 
@@ -101,6 +133,7 @@ void Stage::updateMenu(ScopedSurfaceDraw& draw) {
     const Rect panel{panel_.x - bounds.x + 6, panel_.y - bounds.y + 6, panel_.width - 12, panel_.height - 12};
     glass::Lens spec{bounds, body.height / 2};
     spec.join = motion_.shape(body, panel);
+    spec.radius = spec.join.anchor.height / 2;
     const auto panelLight = light(panel_);
     spec.join.lightX = panelLight.x;
     spec.join.lightY = panelLight.y;

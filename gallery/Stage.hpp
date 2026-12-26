@@ -24,6 +24,7 @@ struct Spring {
     Clock::time_point last{};
     bool to(float goal, Clock::time_point now, bool animate, float omega = 16, float damping = .6f);
     bool step(Clock::time_point now, bool animate, float omega = 16, float damping = .6f);
+    bool advance(float seconds, float omega, float damping);
 };
 
 struct Swell {
@@ -49,12 +50,13 @@ struct Track {
     float position{};
 };
 
-// The popup remains a native Composia list. Only the glass connecting it
-// to the trigger persists after the list is dismissed.
+// A reversible visual transition. Composia owns the live list and its selection.
 struct MenuMotion {
-    Spring open, bridge{1, 1};
-    float reveal{};
+    Clock::time_point last{};
+    float time{}, open{}, bridge{}, visibility{};
+    bool opening{};
     bool update(bool expanded, Clock::time_point, bool animate);
+    float pull() const;
     float opacity(std::size_t row) const;
     glass::Join shape(Rect anchor, Rect panel) const;
 };
@@ -93,6 +95,8 @@ private:
     Point contact(Rect, ui::State) const;
     void plate(ScopedSurfaceDraw&, Tile&, Size, float radius, float tint, const Swell& = {});
     void updateMenu(ScopedSurfaceDraw&);
+    void drawRow(ScopedSurfaceDraw&, std::size_t, std::wstring_view, Size, ui::State);
+    void closingRows(ScopedSurfaceDraw&);
     void menuSlice(ScopedSurfaceDraw&, Rect);
     Point light(Rect) const;
     void illuminate(glass::Lens&, Rect) const;
@@ -122,7 +126,9 @@ private:
     Tile bar_, trigger_, menu_, transition_;
     Swell filterSwell_;
     MenuMotion motion_;
-    Rect panel_{};
+    Rect panel_{}, list_{};
+    struct Row { Rect rect; ui::State state; };
+    std::array<Row, 4> rows_{};
     bool joining_{};
     Connection filterChanged_;
     Track nightTrack_, exposure_;

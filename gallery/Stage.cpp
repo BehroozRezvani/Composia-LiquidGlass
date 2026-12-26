@@ -56,6 +56,10 @@ bool Spring::step(Clock::time_point now, bool animate, float omega, float dampin
         velocity = 0;
         return false;
     }
+    return advance(dt, omega, damping);
+}
+
+bool Spring::advance(float dt, float omega, float damping) {
     const float x = value - target;
     if (damping >= .9995f) {
         const float b = velocity + omega * x, decay = std::exp(-omega * dt);
@@ -196,37 +200,70 @@ void Stage::makeFilter() {
             const unsigned color = a.highContrast ? a.colors.buttonText : solid_ ? 0xffffff : 0x161c30;
             auto* ink = draw.solid_brush(color);
             auto* dc = draw.context().get();
+            const float dy = (panel_.y >= c.viewport_bounds().y ? 6 : -6) * motion_.pull();
             for (auto offset : {Point{0, -4}, Point{-4, 3}, Point{4, 3}}) {
-                dc->DrawEllipse({{31 + offset.x, h / 2 + offset.y}, 5.5f, 5.5f}, ink, 1.45f);
+                dc->DrawEllipse({{31 + offset.x, h / 2 + offset.y + dy}, 5.5f, 5.5f}, ink, 1.45f);
             }
-            label(*dc, *draw.text_factory().get(), filter->selected_text(), {44, 4, w - 38, h - 4},
+            label(*dc, *draw.text_factory().get(), filter->selected_text(), {44, 4 + dy, w - 38, h - 4 + dy},
                   15 * a.textScale, ink);
-            symbol(draw, open ? 0xE70E : 0xE70D, {w - 28, h / 2}, 12, ink);
+            symbol(draw, open ? 0xE70E : 0xE70D, {w - 28, h / 2 + dy}, 12, ink);
             focus(draw, {w, h}, s);
         });
     filter->set_row_renderer([this](ScopedSurfaceDraw& draw, std::size_t i, std::wstring_view text, Size size,
                                     ui::State s, const auto&) {
-        const auto& a = app_.appearance();
-        const float opacity = motion_.opacity(i);
-        if (opacity == 0) { return; }
-        const float w = size.width, h = size.height;
-        auto* dc = draw.context().get();
-        const bool active = s.selected || s.focused;
-        const unsigned color = a.highContrast ? (active ? a.colors.highlightText : a.colors.buttonText)
-                                              : (active || solid_ ? 0xffffff : 0x12182b);
-        if (active || s.hovered) {
-            dc->FillRoundedRectangle(
-                {{1, 1, w - 1, h - 1}, 10, 10},
-                draw.solid_brush(active ? (a.highContrast ? a.colors.highlight : 0x087dfa) : color,
-                                 opacity * (active ? 1.f : a.highContrast ? .22f : .10f)));
+        // Remember only the last painted layout and visual state. The native
+        // list can release focus and input immediately on dismissal.
+        s.checked = filter->selected() == i;
+        if (i < rows_.size()) {
+            D2D1_MATRIX_3X2_F m;
+            draw.context()->GetTransform(&m);
+            rows_[i] = {{m._31 - origin_.x, m._32 - origin_.y, size.width, size.height}, s};
         }
-        auto* ink = draw.solid_brush(color, opacity);
-        if (filter->selected() == i) {
-            symbol(draw, 0xE73E, {18, h / 2}, 13, ink);
-        }
-        label(*dc, *draw.text_factory().get(), text, {28, 0, w - 22, h}, 15 * a.textScale, ink);
+        drawRow(draw, i, text, size, s);
     });
     add(filter);
+}
+
+void Stage::closingRows(ScopedSurfaceDraw& draw) {
+    if (!motion_.visibility || !motion_.opacity(0)) { return; }
+    auto* dc = draw.context().get();
+    D2D1_MATRIX_3X2_F m;
+    dc->GetTransform(&m);
+    dc->PushAxisAlignedClip({list_.x, list_.y, list_.x + list_.width, list_.y + list_.height},
+                            D2D1_ANTIALIAS_MODE_ALIASED);
+    const auto restore = wil::scope_exit([&] {
+        dc->SetTransform(m);
+        dc->PopAxisAlignedClip();
+    });
+    const auto& items = filter->popup().items();
+    for (std::size_t i = 0; i < std::min(rows_.size(), items.count); ++i) {
+        const auto& [rect, state] = rows_[i];
+        if (rect.width <= 0 || rect.height <= 0) { continue; }
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(rect.x, rect.y) * m);
+        drawRow(draw, i, items.label(i), {rect.width, rect.height}, state);
+    }
+}
+
+void Stage::drawRow(ScopedSurfaceDraw& draw, std::size_t i, std::wstring_view text, Size size, ui::State s) {
+    const auto& a = app_.appearance();
+    const float opacity = motion_.opacity(i);
+    if (opacity == 0) { return; }
+    const float w = size.width, h = size.height;
+    auto* dc = draw.context().get();
+    const bool active = s.selected || s.focused;
+    const unsigned color = a.highContrast ? (active ? a.colors.highlightText : a.colors.buttonText)
+                                          : (active || solid_ ? 0xffffff : 0x12182b);
+    if (active || s.hovered) {
+        dc->FillRoundedRectangle(
+            {{1, 1, w - 1, h - 1}, 10, 10},
+            draw.solid_brush(active ? (a.highContrast ? a.colors.highlight : 0x087dfa) : color,
+                             opacity * (active ? 1.f : a.highContrast ? .22f : .10f)));
+    }
+    auto* ink = draw.solid_brush(color, opacity);
+    if (s.checked) {
+        symbol(draw, 0xE73E, {18, h / 2}, 13, ink);
+    }
+    label(*dc, *draw.text_factory().get(), text, {28, 0, w - 22, h}, 15 * a.textScale, ink);
 }
 
 void Stage::arrangeFilter() {
