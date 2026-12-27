@@ -143,6 +143,30 @@ void tiles(Application& app) {
     }
 }
 
+void transparent_labels(Application& app) {
+    const Theme theme{Appearance{.highContrast = true, .colors = {.window = 0x111111, .windowText = 0xffffff,
+        .buttonFace = 0xffffff, .buttonText = 0, .highlight = 0x003399, .highlightText = 0xffffff, .grayText = 0x777777}}};
+    auto button = std::make_shared<ui::Button>(L"Apply", [] {});
+    theme.apply(*button, liquidglass::ButtonStyle::plain);
+    ElementTree actions(button);
+    actions.set_background(theme.colors().window);
+    actions.set_viewport({160, 48});
+    require(pixel(app, actions, 40, 8, 96, 80, 32) > 0xaaaaaa, "Plain label lost against the window");
+    actions.pointer({PointerEvent::Kind::move, {50, 24}});
+    require(pixel(app, actions, 15, 24) == theme.tokens().accent &&
+            pixel(app, actions, 40, 8, 96, 80, 32) > 0xaaaaaa, "Hot plain button lost its highlight");
+
+    auto toggle = std::make_shared<ui::Toggle>(L"Night");
+    theme.apply(*toggle, liquidglass::ToggleStyle::toggleSwitch);
+    ElementTree switches(toggle);
+    switches.set_background(theme.colors().window);
+    switches.set_viewport({160, 48});
+    require(pixel(app, switches, 68, 8, 96, 88, 32) > 0xaaaaaa, "Switch label lost against the window");
+    toggle->set_enabled(false);
+    const auto dimmed = pixel(app, switches, 68, 8, 96, 88, 32);
+    require(dimmed > theme.colors().window && dimmed <= theme.tokens().disabled, "Switch lost its disabled text");
+}
+
 void variants(Application& app) {
     const Theme look{Appearance{.animations = false}};
     auto button = std::make_shared<ui::Button>(L"", [] {});
@@ -559,6 +583,7 @@ int main(int argc, char** argv) try {
         motion();
         motion_lifetime();
         tiles(app);
+        transparent_labels(app);
         variants(app);
         scrollbars(app);
         controls_gallery(app);

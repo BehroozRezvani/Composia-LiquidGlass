@@ -43,8 +43,9 @@ void Theme::apply(controls::Button& button, ButtonStyle style) const {
             if (!live) { p.outline(face, radius, contrast ? p.text(accent) : p.brush(t.border)); }
         }
         p.layer(face, radius, accent ? t.accentForeground : t.foreground);
-        label->paint(draw, c.name(), t.fontSize, {12, 0, r.width - 24, r.height},
-                     p.text(accent), DWRITE_TEXT_ALIGNMENT_CENTER);
+        const bool plain = style == ButtonStyle::plain && !accent;
+        const auto ink = contrast && plain && !s.disabled ? p.brush(colors.text) : p.text(accent);
+        label->paint(draw, c.name(), t.fontSize, {12, 0, r.width - 24, r.height}, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
         p.focus(r, r.height / 2);
     });
 }

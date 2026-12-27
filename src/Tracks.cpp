@@ -61,7 +61,8 @@ void draw_switch(controls::Toggle& control, const Theme& theme, std::shared_ptr<
             p.outline({x - 11, y - 9, 22, 18}, 9, p.brush(t.border));
         }
         if (!switchOnly) {
-            label->paint(draw, c.name(), t.fontSize, {width, 0, r.width - width - 4, r.height}, p.text());
+            const auto ink = contrast && !s.disabled ? p.brush(colors.text) : p.text();
+            label->paint(draw, c.name(), t.fontSize, {width, 0, r.width - width - 4, r.height}, ink);
         }
         p.focus(r, 16);
     });
