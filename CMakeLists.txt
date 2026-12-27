@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ComposiaLiquidGlass VERSION 0.1.1 LANGUAGES CXX)
+project(ComposiaLiquidGlass VERSION 0.1.2 LANGUAGES CXX)
 
 if(PROJECT_IS_TOP_LEVEL AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
