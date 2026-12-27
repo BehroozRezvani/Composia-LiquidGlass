@@ -232,9 +232,14 @@ void variants(Application& app) {
         auto splitter = std::make_shared<ui::Splitter>(L"Width", 0, 100, 50, axis);
         look.apply(*splitter);
         ElementTree divider(splitter);
-        divider.set_viewport({16, 16});
+        divider.set_viewport({15, 15});
         divider.set_background(0x202020);
-        require(pixel(app, divider, 6, 6, 96, 4, 4) != 0x202020, "Missing divider");
+        const auto idle = pixel(app, divider, 7, 7);
+        require(idle == look.colors().separator, "Missing divider");
+        splitter->set_enabled(false);
+        require(pixel(app, divider, 7, 7) == idle, "Disabled divider stood out more than the idle divider");
+        Theme{Appearance{.highContrast = true, .colors = {.grayText = 0x577799}}}.apply(*splitter);
+        require(pixel(app, divider, 7, 7) == 0x577799, "Disabled divider lost its system contrast color");
     }
 }
 
