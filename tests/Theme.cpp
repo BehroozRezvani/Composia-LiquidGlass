@@ -357,6 +357,21 @@ void reflections(Application& app) {
     require(scene->visits == opaque, "Changing to opaque left a damage expander installed");
 }
 
+void progress_size() {
+    const Theme theme{Appearance{.animations = false}};
+    auto stack = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::stack});
+    auto bar = std::make_shared<ui::Progress>(L"Copy", 0, 100, 50);
+    stack->add(bar);
+    ElementTree tree(stack);
+    tree.set_viewport({160, 96});
+    theme.apply(*bar, liquidglass::ProgressStyle::ring);
+    tree.update_layout();
+    require(bar->bounds().height == 32, "The default ring collapsed to the bar height");
+    theme.apply(*bar);
+    tree.update_layout();
+    require(bar->bounds().height == 4, "Restyling the ring left a tall bar");
+}
+
 void progress(Application& app) {
     auto bar = std::make_shared<ui::Progress>(L"Copy", 20, 80, 50);
     ElementTree tree(bar);
@@ -547,6 +562,7 @@ int main(int argc, char** argv) try {
         variants(app);
         scrollbars(app);
         controls_gallery(app);
+        progress_size();
         progress(app);
         editing(app);
         rows(app);
