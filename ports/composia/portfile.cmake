@@ -1,7 +1,7 @@
 vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 vcpkg_from_git(OUT_SOURCE_PATH source
     URL https://github.com/BehroozRezvani/Composia.git
-    REF 259a9cdc3fb835cdbee53fe36611e528fcc945ec)
+    REF 21fb0ca939c7c0011109efbc23b76b7b7962b673)
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS features FEATURES controls COMPOSIA_BUILD_CONTROLS)
 find_program(clang_cl clang-cl HINTS "$ENV{VSINSTALLDIR}/VC/Tools/Llvm/x64/bin" "$ENV{ProgramFiles}/LLVM/bin" REQUIRED)
