@@ -1,10 +1,12 @@
 #include "../src/Backdrop.hpp"
+#include "../src/Drawing.hpp"
 #include <composia/LiquidGlass.hpp>
 #include "../src/Motion.hpp"
 #include <composia/Application.hpp>
 #include <composia/TextLayout.hpp>
 #include <composia/ScopedSurfaceDraw.hpp>
 #include <composia/TextBox.hpp>
+#include <composia/Panel.hpp>
 #include <composia/Picker.hpp>
 #include <composia/Progress.hpp>
 #include <composia/ElementWindow.hpp>
@@ -167,6 +169,27 @@ void transparent_labels(Application& app) {
     require(dimmed > theme.colors().window && dimmed <= theme.tokens().disabled, "Switch lost its disabled text");
 }
 
+void slider_rim(Application& app) {
+    const Theme theme{Appearance{.animations = false}};
+    glass::Lens lens{{0, 0, 44, 40}, 5, 15};
+    lens.widening = 3;
+    auto thumb = std::make_shared<Panel>([&](ScopedSurfaceDraw& draw, layout::Size) {
+        liquidglass::detail::slider_surface({draw, theme.tokens(), {}, theme.colors(), false}, lens);
+    });
+    ElementTree tree(thumb);
+    tree.set_viewport({44, 40});
+    tree.set_background(0xffffff);
+    const auto flat = pixel(app, tree, 22, 15);
+    lens.radius = 7;
+    lens.inset = 13;
+    lens.pressure = .5f;
+    const auto moving = pixel(app, tree, 22, 13);
+    require(flat < moving && moving < 0xffffff && pixel(app, tree, 22, 15) == 0xffffff,
+            "The slider edge did not follow the growing lens");
+    lens.pressure = 1;
+    require(pixel(app, tree, 22, 13) == 0xffffff, "The slider edge covered the fully pressed lens");
+}
+
 void variants(Application& app) {
     const Theme look{Appearance{.animations = false}};
     auto button = std::make_shared<ui::Button>(L"", [] {});
@@ -195,6 +218,11 @@ void variants(Application& app) {
         range.set_viewport(vertical ? layout::Size{44, 180} : layout::Size{180, 44});
         require(pixel(app, range, vertical ? 22 : 50, vertical ? 130 : 22) == look.tokens().accent,
                 "Missing range fill");
+        if (look.transparent()) {
+            const float x = vertical ? 22.f : 90.f, y = vertical ? 90.f : 22.f;
+            require(pixel(app, range, x, y) == 0xffffff && pixel(app, range, x, y - 5) < 0xaaaaaa,
+                    "The resting glass thumb needs a contrasting edge");
+        }
         for (float end : {0.f, 179.f}) {
             const layout::Point at = vertical ? layout::Point{22, end} : layout::Point{end, 22};
             range.pointer({PointerEvent::Kind::down, at, PointerEvent::Button::left});
@@ -584,6 +612,7 @@ int main(int argc, char** argv) try {
         motion_lifetime();
         tiles(app);
         transparent_labels(app);
+        slider_rim(app);
         variants(app);
         scrollbars(app);
         controls_gallery(app);

@@ -19,6 +19,17 @@ bool step(Knob& knob, float value, bool held, bool toggle, float travel, const F
 }
 }
 
+// At rest the glass shader can sleep. Fade the thin edge over the
+// expanding lens until its own lit rim takes over.
+void slider_surface(const Paint& p, const glass::Lens& lens) {
+    if (lens.pressure >= 1) { return; }
+    const auto r = lens.bounds;
+    const float side = lens.inset - lens.widening;
+    const Rect body{r.x + side, r.y + lens.inset, r.width - 2 * side, r.height - 2 * lens.inset};
+    if (lens.pressure == 0) { p.fill(body, lens.radius, p.brush(0xffffff)); }
+    p.outline(body, lens.radius, p.brush(p.colors.secondary, .85f * (1 - lens.pressure)));
+}
+
 void draw_switch(controls::Toggle& control, const Theme& theme, std::shared_ptr<Backdrop> glass, bool switchOnly) {
     constexpr float width = 66;
     constexpr float travel = width - 2 * Knob::inset;
@@ -103,9 +114,10 @@ void Theme::apply(controls::Slider& slider) const {
         line(vertical ? at : inset, vertical ? length - inset : at, p.accent());
         const float x = vertical ? center : at, y = vertical ? at : center;
         if (face) { face->active = pressure > 0 || knob.press.target > 0; }
-        if (face && !s.disabled && knob.press.value <= 0) {
-            p.fill({x - 10, y - 5, 20, 10}, 5, p.brush(0xffffff));
-        } else if (!face || s.disabled || !glass->draw(face->tile, draw, knob.lens(x, y, false))) {
+        const auto lens = knob.lens(x, y, false);
+        if (face && !s.disabled && (pressure == 0 || glass->draw(face->tile, draw, lens))) {
+            slider_surface(p, lens);
+        } else {
             const Rect thumb{x - 10, y - 8, 20, 16};
             p.fill(thumb, 8, p.brush(contrast ? t.background : 0xffffff));
             p.outline(thumb, 8, contrast ? p.text() : p.brush(t.border));

@@ -40,5 +40,7 @@ private:
     glass::Layer& source(UINT width, UINT height, glass::Layer& temporary);
 };
 
+struct Paint;
+void slider_surface(const Paint&, const glass::Lens&);
 void draw_switch(controls::Toggle&, const Theme&, std::shared_ptr<Backdrop>, bool switchOnly);
 } // namespace composia::liquidglass::detail
