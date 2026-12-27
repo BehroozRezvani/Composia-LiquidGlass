@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-27
 
+Upgrade from 0.1.0 for fresh installs. Its pinned Composia revision is no longer available.
+
+- Show keyboard focus on lists and scroll views and size progress rings.
+- Improve contrast for plain buttons, switches, glass menus and slider thumbs.
+- Use Composia 21fb0ca for source builds and vcpkg. Build the overlay from its checkout.
 - Allow `Theme::apply` to style child windows.
 
 ## 0.1.0 - 2026-12-26

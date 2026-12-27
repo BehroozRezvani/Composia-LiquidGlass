@@ -3,18 +3,17 @@
 The overlay provides `composia-liquidglass` and the Composia 0.4 revision it needs.
 It builds Debug and Release libraries for Windows x64.
 
-Put this overlay before other Composia overlays, including WinUI 3 and Material 3.
-Earlier 0.4 snapshots lack the repaint and drag APIs. Use revision `259a9cd`
-or later for the app and theme. If you already build
-Composia with FetchContent or `add_subdirectory`, use the
-[source instructions](../README.md#installation) instead.
-
-From your app's directory, get the overlay and add the theme to your
-`vcpkg.json` dependencies.
+From your app directory, get the overlay for this release.
 
 ```powershell
-git clone --depth 1 --branch v0.1.0 https://github.com/BehroozRezvani/Composia-LiquidGlass.git vendor/Composia-LiquidGlass
+git clone --depth 1 --branch v0.1.1 https://github.com/BehroozRezvani/Composia-LiquidGlass.git vendor/Composia-LiquidGlass
 ```
+
+Put this overlay first if another one also provides Composia.
+If you build Composia from source, use
+the [source instructions](../README.md#installation) instead.
+
+Add the theme to your app's `vcpkg.json` dependencies.
 
 ```json
 { "dependencies": ["composia-liquidglass"] }
@@ -41,3 +40,6 @@ cmake -S . -B build -G "Ninja Multi-Config" -DCMAKE_CXX_COMPILER=clang-cl `
   "-DVCPKG_OVERLAY_PORTS=$PWD/vendor/Composia-LiquidGlass/ports" -DVCPKG_TARGET_TRIPLET=x64-windows-static
 cmake --build build --config Release
 ```
+
+The overlay builds the theme from this checkout. For local development,
+use `add_subdirectory` so source edits trigger a rebuild without a port version change.

@@ -14,7 +14,7 @@ include(FetchContent)
 
 FetchContent_Declare(ComposiaLiquidGlass
     GIT_REPOSITORY https://github.com/BehroozRezvani/Composia-LiquidGlass.git
-    GIT_TAG v0.1.0)
+    GIT_TAG v0.1.1)
 FetchContent_MakeAvailable(ComposiaLiquidGlass)
 
 target_link_libraries(my_app PRIVATE Composia::LiquidGlass)
@@ -22,8 +22,7 @@ target_link_libraries(my_app PRIVATE Composia::LiquidGlass)
 
 The theme requires Composia 0.4. CMake reuses your `Composia::Controls` target
 or installed SDK and fetches a tested revision if neither is available.
-Liquid Glass requires revision `259a9cd` or later and the Windows SDK shader
-compiler (`fxc`).
+The Windows SDK shader compiler (`fxc`) is required.
 
 <details>
 <summary>Starting a new app</summary>
@@ -47,7 +46,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
 FetchContent_Declare(ComposiaLiquidGlass
     GIT_REPOSITORY https://github.com/BehroozRezvani/Composia-LiquidGlass.git
-    GIT_TAG v0.1.0)
+    GIT_TAG v0.1.1)
 FetchContent_MakeAvailable(ComposiaLiquidGlass)
 
 add_executable(my_app WIN32 main.cpp ${COMPOSIA_MANIFEST})
@@ -121,6 +120,13 @@ Use `composia::controls::PopupHost` for glass menus inside the window.
 Separate popup windows use solid colors. Native child windows, hosted
 compositor visuals and the desktop are outside the sampled surface.
 
+Progress rings request at least 32 DIPs. To use a smaller ring, call
+`set_label_measure({})` on the control after applying the theme.
+Set custom text box sizes after applying the theme.
+
+When a scroll view has no scrollbar, leave its edges clear so opaque
+content does not cover the keyboard focus ring.
+
 ## Gallery
 
 To build Vista from the theme checkout, run these commands in an x64 Visual Studio
@@ -142,6 +148,9 @@ The [controls view](gallery/Controls.cpp) uses the public theme. Run Vista
 without arguments for the landscape demo. Scroll to change scenes, drag the
 sun slider or flick the moon switch. Escape cancels a drag. Press M to cycle
 materials. Use `--warp` for software rendering or `--opaque` for solid controls.
+
+Run the optional `GLASS_DESKTOP_TESTS` on an isolated desktop to check
+partial paints and popup behavior.
 
 This independent project is unaffiliated with Apple.
 
