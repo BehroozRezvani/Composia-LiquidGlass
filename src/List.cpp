@@ -97,13 +97,20 @@ void Theme::apply(controls::ScrollView& view) const {
         tokens.foreground = colors_.text;
     }
     view.set_tokens(tokens);
-    if (!dynamic_cast<controls::List*>(&view)) {
-        view.set_renderer([colors = colors_, contrast = contrast_]
-            (ScopedSurfaceDraw& draw, const controls::Control& c, controls::State s, const controls::StyleTokens& t) {
-            detail::Paint{draw, t, s, colors, contrast}.focus(detail::bounds(c));
-        });
-    }
-    view.set_scrollbar_renderer([&owner = view, colors = colors_, contrast = contrast_,
+    const auto outline = [list = dynamic_cast<const controls::List*>(&view)](controls::State s) {
+        return s.focusVisible && (!list || !list->current());
+    };
+    view.set_renderer([&view, outline, outlined = false, colors = colors_, contrast = contrast_]
+        (ScopedSurfaceDraw& draw, const controls::Control&, controls::State s, const controls::StyleTokens& t) mutable {
+        const bool show = outline(s);
+        // The first navigation can invalidate just one row. Clear the full cue.
+        if (outlined && !show && s.focusVisible) { view.invalidate(); }
+        outlined = show;
+        if (show && (!view.scrollbar() || view.scroll_limit() <= 0)) {
+            detail::Paint{draw, t, s, colors, contrast}.focus(detail::bounds(view));
+        }
+    });
+    view.set_scrollbar_renderer([&owner = view, outline, colors = colors_, contrast = contrast_,
                                  motion = detail::Motion{animations_ && !contrast_},
                                  width = detail::Transition{}, opacity = detail::Transition{},
                                  offset = std::optional<double>{}, wasActive = false, lastActive = detail::Time{}]
@@ -135,6 +142,8 @@ void Theme::apply(controls::ScrollView& view) const {
                                           : layout::Rect{0, b.height - 9, b.width, 9});
             }, frame.moving ? 16 : static_cast<int>(std::ceil(hold)));
         }
+        // Only this pass runs above opaque content, even when the bar has faded.
+        if (outline(p.state)) { p.focus(detail::bounds(view)); }
         if (alpha <= 0) { return; }
         if (expand > 0) {
             p.fill(resize(bar.track), thickness / 2, contrast ? p.brush(t.background) : p.brush(colors.text, .04f * alpha * expand));

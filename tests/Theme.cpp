@@ -467,6 +467,45 @@ void editing(Application& app) {
     box->set_text(L"");
     require(box->options().placeholder == options.placeholder && box->text().empty(), "Hint became a value");
 }
+
+void keyboard_focus(Application& app) {
+    const Theme theme{Appearance{.highContrast = true, .colors = {.window = 0x111111, .windowText = 0xffffff,
+        .buttonFace = 0xffffff, .buttonText = 0, .highlight = 0x003399, .highlightText = 0xffffff}}};
+    const auto check = [&](std::shared_ptr<ui::ScrollView> view, const char* failure) {
+        ElementWindow window(app, L"Keyboard focus", 200, 120, view);
+        theme.apply(window);
+        auto& tree = window.elements();
+        tree.set_viewport({180, 96});
+        const auto idle = pixel(app, tree, 80, 0);
+        tree.focus(view.get());
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_SHIFT, 0);
+        require(view->focus_visible() && pixel(app, tree, 80, 0) != idle, failure);
+        if (view->scroll_limit() > 0) {
+            // An idle scroll bar has zero opacity with system animations on.
+            Theme{Appearance{.animations = true}}.apply(*view);
+            require(pixel(app, tree, 80, 0) != idle, "The focus ring faded with the scrollbar");
+        }
+        if (auto* list = dynamic_cast<ui::List*>(view.get()); list && list->items().count) {
+            require(!list->current() && !list->selected(), "Keyboard focus selected a row");
+            (void)tree.take_dirty_bounds();
+            tree.key({VK_DOWN, true});
+            require(list->current() && pixel(app, tree, 80, 0) == idle, "List kept a second outline after navigation");
+            const auto damage = tree.take_dirty_bounds();
+            require(damage && damage->height >= 96, "The old list outline was only partially cleared");
+        }
+    };
+    check(std::make_shared<ui::List>(L"Empty", ui::Items::strings({}), 36, 96), "Empty list lost focus");
+    check(std::make_shared<ui::List>(L"Files", ui::Items::strings({L"A", L"B"}), 36, 96),
+          "Unselected list lost focus");
+    auto view = std::make_shared<ui::ScrollView>(L"Page");
+    auto content = std::make_shared<Panel>([](ScopedSurfaceDraw& draw, layout::Size size) {
+        draw.context()->FillRectangle({0, 0, size.width, size.height}, draw.solid_brush(0x111111));
+    });
+    content->set_preferred_size({180, 400});
+    view->set_content(content);
+    check(view, "Opaque content hid the scroll view focus ring");
+}
+
 void scrollbars(Application& app) {
     const auto pump = [](int delay) {
         auto clock = std::make_shared<Element>();
@@ -635,6 +674,7 @@ int main(int argc, char** argv) try {
         transparent_labels(app);
         slider_rim(app);
         variants(app);
+        keyboard_focus(app);
         scrollbars(app);
         controls_gallery(app);
         progress_size();
