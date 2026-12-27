@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Allow `Theme::apply` to style child windows.
+
 ## 0.1.0 - 2026-12-26
 
 - Add the `Composia::LiquidGlass` theme with hybrid, frosted, clear, liquid

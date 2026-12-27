@@ -52,7 +52,7 @@ void Theme::apply(ElementWindow& window) const {
     } else {
         window.set_damage_expander({});
     }
-    window.set_dark_title_bar(dark_ && !contrast_);
+    if (window.top_level()) { window.set_dark_title_bar(dark_ && !contrast_); }
     window.set_dark_tooltips(dark_ && !contrast_);
     apply_tree(window.elements().root());
 }
