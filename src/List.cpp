@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace composia::liquidglass {
 namespace detail {
@@ -97,6 +98,18 @@ controls::List::RowRenderer rows(const controls::List& list, const Theme& theme,
 }
 }
 
+namespace {
+// Older 0.4 SDKs can only paint above children through the scrollbar.
+void set_focus_renderer(auto& view, controls::Control::Renderer paint) {
+    if constexpr (requires { view.set_overlay_renderer({}); }) {
+        view.set_renderer({});
+        view.set_overlay_renderer(std::move(paint));
+    } else {
+        view.set_renderer(std::move(paint));
+    }
+}
+}
+
 void Theme::apply(controls::ScrollView& view) const {
     auto tokens = tokens_;
     if (contrast_) {
@@ -107,7 +120,7 @@ void Theme::apply(controls::ScrollView& view) const {
     const auto outline = [list = dynamic_cast<const controls::List*>(&view)](controls::State s) {
         return s.focusVisible && (!list || !list->current());
     };
-    view.set_renderer([&view, outline, outlined = false, colors = colors_, contrast = contrast_]
+    set_focus_renderer(view, [&view, outline, outlined = false, colors = colors_, contrast = contrast_]
         (ScopedSurfaceDraw& draw, const controls::Control&, controls::State s, const controls::StyleTokens& t) mutable {
         const bool show = outline(s);
         // The first navigation can invalidate just one row. Clear the full cue.
@@ -150,7 +163,7 @@ void Theme::apply(controls::ScrollView& view) const {
                                           : layout::Rect{0, b.height - 9, b.width, 9});
             }, frame.moving ? 16 : static_cast<int>(std::ceil(hold)));
         }
-        // Only this pass runs above opaque content, even when the bar has faded.
+        // Paint the cue under the thumb so it still shows the scroll position.
         if (outline(p.state)) { p.focus(detail::bounds(view)); }
         if (alpha <= 0) { return; }
         if (expand > 0) {
