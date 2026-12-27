@@ -424,6 +424,23 @@ void progress_size() {
     require(bar->bounds().height == 4, "Restyling the ring left a tall bar");
 }
 
+void progress_contrast(Application& app) {
+    // In a contrast theme the highlight and window text can both be bright.
+    const Appearance hc{.highContrast = true, .colors = {.window = 0x131326, .windowText = 0xffffff,
+        .buttonFace = 0x282828, .buttonText = 0xbbbbbb, .highlight = 0xffee32, .highlightText = 0}};
+    const Theme theme{hc};
+    auto bar = std::make_shared<ui::Progress>(L"Copy", 0, 100, 50);
+    ElementTree tree(bar);
+    theme.apply(*bar);
+    tree.set_viewport({100, 12});
+    require(pixel(app, tree, 25, 6) == hc.colors.highlight && pixel(app, tree, 75, 6) == hc.colors.window &&
+            pixel(app, tree, 75, 4) == hc.colors.windowText, "Contrast bar needs a hollow track");
+    theme.apply(*bar, liquidglass::ProgressStyle::ring);
+    tree.set_viewport({40, 40});
+    require(pixel(app, tree, 38, 20) == hc.colors.highlight && pixel(app, tree, 2, 20) == hc.colors.window &&
+            pixel(app, tree, 0, 20) > 0xaaaaaa, "Contrast ring needs a hollow track");
+}
+
 void progress(Application& app) {
     auto bar = std::make_shared<ui::Progress>(L"Copy", 20, 80, 50);
     ElementTree tree(bar);
@@ -678,6 +695,7 @@ int main(int argc, char** argv) try {
         scrollbars(app);
         controls_gallery(app);
         progress_size();
+        progress_contrast(app);
         progress(app);
         editing(app);
         menu_shortcuts(app);

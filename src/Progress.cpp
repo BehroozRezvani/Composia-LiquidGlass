@@ -11,7 +11,7 @@ namespace {
 void busy_bar(const detail::Paint& p, layout::Rect r, float elapsed) {
     const float height = std::min(r.height, 4.f);
     const float y = (r.height - height) / 2;
-    p.fill({0, y, r.width, height}, height / 2, p.brush(p.contrast ? p.colors.separator : p.colors.track));
+    p.fill({0, y, r.width, height}, height / 2, p.brush(p.colors.track));
     const float time = std::fmod(elapsed + 450, 1800.f);
     const auto segment = [&](float delay, float duration) {
         const float phase = (time - delay) / duration;
@@ -31,7 +31,12 @@ void ring(const detail::Paint& p, layout::Rect r, float fraction, float turns = 
     const D2D1_POINT_2F center{r.width / 2, r.height / 2};
     const D2D1_ELLIPSE circle{center, radius, radius};
     auto* dc = p.draw.context().get();
-    dc->DrawEllipse(circle, p.brush(p.contrast ? p.colors.separator : p.colors.track), stroke);
+    if (p.contrast) {
+        dc->DrawEllipse(circle, p.brush(p.colors.text), stroke);
+        dc->DrawEllipse(circle, p.brush(p.colors.window), std::max(stroke - 2, stroke / 2));
+    } else {
+        dc->DrawEllipse(circle, p.brush(p.colors.track), stroke);
+    }
     if (fraction <= 0) { return; }
     if (fraction >= 1) {
         dc->DrawEllipse(circle, p.accent(), stroke);
@@ -108,8 +113,9 @@ void Theme::apply(controls::Progress& progress, ProgressStyle style) const {
         const float end = r.width * fraction;
         const float gap = fraction > 0 ? std::min(4.f, r.width - end) : 0;
         const float y = (r.height - height) / 2;
-        p.fill({end + gap, y, r.width - end - gap, height}, height / 2,
-               p.brush(contrast ? colors.separator : colors.track));
+        const layout::Rect track{end + gap, y, r.width - end - gap, height};
+        p.fill(track, height / 2, p.brush(contrast ? colors.window : colors.track));
+        if (contrast) { p.outline(track, height / 2, p.brush(colors.text)); }
         p.fill({0, y, end, height}, height / 2, p.accent());
         if (r.width - end > 2 * height) {
             p.fill({r.width - height, y, height, height}, height / 2, p.accent());
