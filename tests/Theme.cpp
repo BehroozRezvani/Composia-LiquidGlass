@@ -525,6 +525,27 @@ void scrollbars(Application& app) {
     }
 }
 
+void menu_shortcuts(Application& app) {
+    const Theme theme{Appearance{.dark = true, .animations = false}, liquidglass::Material::opaque};
+    auto items = ui::Items::strings({L"Save"});
+    items.accelerator = [](std::size_t) { return L"Ctrl+S"; };
+    auto menu = std::make_shared<ui::Menu>(L"File", std::move(items));
+    auto panel = std::make_shared<Element>(ElementLayout{ElementLayout::Kind::canvas});
+    menu->set_preferred_size({200, 44});
+    menu->set_offset({20, 10});
+    panel->add(menu);
+    ElementTree tree(std::make_shared<ui::PopupHost>(panel));
+    tree.set_viewport({260, 200});
+    tree.set_background(theme.colors().window);
+    theme.apply(*menu);
+    tree.update_layout();
+    require(menu->open(), "The shortcut menu did not open");
+    const auto row = menu->popup().viewport_bounds();
+    require(pixel(app, tree, row.x + 120, row.y + 6, 96, 68, 24) > theme.colors().secondary,
+            "The shortcut used dim secondary text on a popup");
+    menu->close();
+}
+
 void rows(Application& app) {
     const Theme theme{Appearance{.animations = false}};
     auto list = std::make_shared<ui::List>(L"Cities",
@@ -619,6 +640,7 @@ int main(int argc, char** argv) try {
         progress_size();
         progress(app);
         editing(app);
+        menu_shortcuts(app);
         rows(app);
         window_theme(app);
     }

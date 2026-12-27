@@ -77,8 +77,10 @@ controls::List::RowRenderer rows(const controls::List& list, const Theme& theme,
             const auto key = items.accelerator(i);
             if (!key.empty()) {
                 const float width = std::max(0.f, (right - left) * .45f);
+                // A popup can pick up the color of any surface behind it.
+                const auto shortcut = !view || contrast || s.disabled ? ink : p.brush(colors.secondary);
                 row.shortcut.paint(draw, key, t.fontSize, {right - width, 0, width, textHeight},
-                                   contrast || s.disabled ? ink : p.brush(colors.secondary), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                                   shortcut, DWRITE_TEXT_ALIGNMENT_TRAILING);
                 right -= std::min(width, std::ceil(row.shortcut.width())) + 8;
             }
         }
