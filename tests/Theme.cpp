@@ -226,6 +226,29 @@ void switch_contrast(Application& app) {
     require(pixel(app, tree, 40, 12) == opaque.tokens().border, "Opaque switch lost its track edge");
 }
 
+void slider_contrast(Application& app) {
+    const Appearance hc{.highContrast = true, .colors = {.window = 0x131326, .windowText = 0xffffff,
+        .buttonFace = 0x282828, .buttonText = 0xbbbbbb, .highlight = 0xffee32, .grayText = 0x707070}};
+    auto slider = std::make_shared<ui::Slider>(L"Level", 0, 100, 50);
+    Theme{hc}.apply(*slider);
+    ElementTree tree(slider);
+    tree.set_viewport({180, 44});
+    require(pixel(app, tree, 140, 22) == hc.colors.window && pixel(app, tree, 140, 19) == hc.colors.windowText,
+            "Contrast slider needs a hollow unfilled track");
+    tree.pointer({PointerEvent::Kind::down, {90, 22}, PointerEvent::Button::left});
+    require(pixel(app, tree, 15, 22) == hc.colors.highlight, "Pressing the thumb shortened the slider track");
+    tree.pointer({PointerEvent::Kind::up, {90, 22}, PointerEvent::Button::left});
+    for (float end : {0.f, 179.f}) {
+        tree.pointer({PointerEvent::Kind::down, {end, 22}, PointerEvent::Button::left});
+        require(pixel(app, tree, end == 0 ? 6 : 173, 22) == hc.colors.buttonFace,
+                "Pressing a fixed-size thumb moved it away from the end stop");
+        tree.pointer({PointerEvent::Kind::up, {end, 22}, PointerEvent::Button::left});
+    }
+    slider->set_value(50);
+    slider->set_enabled(false);
+    require(pixel(app, tree, 140, 19) == hc.colors.grayText, "Disabled slider retained a bright track");
+}
+
 void variants(Application& app) {
     const Theme look{Appearance{.animations = false}};
     auto button = std::make_shared<ui::Button>(L"", [] {});
@@ -929,6 +952,7 @@ int main(int argc, char** argv) try {
         slider_rim(app);
         disabled_button(app);
         switch_contrast(app);
+        slider_contrast(app);
         variants(app);
         keyboard_focus(app);
         scrollbars(app);

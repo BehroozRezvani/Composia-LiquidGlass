@@ -103,16 +103,21 @@ void Theme::apply(controls::Slider& slider) const {
             motion.request([&slider] { slider.invalidate(); });
         }
         const float pressure = std::clamp(knob.press.value, 0.f, 1.15f);
-        const float edge = vertical ? 10.f : 11.f + 10 * pressure;
-        const float inset = std::min(edge, length / 2);
-        const float at = std::clamp(length * knob.travel.value, inset, length - inset);
-        const auto line = [&](float from, float to, Brush brush) {
-            const Rect track = vertical ? Rect{center - 3, from, 6, to - from}
-                                        : Rect{from, center - 3, to - from, 6};
-            p.fill(track, 3, brush);
+        // The expanding thumb needs more room at the ends. The rail stays fixed.
+        const float inset = std::min(vertical ? 10.f : 11.f, length / 2);
+        const float clearance = face && !s.disabled && !vertical
+            ? std::min(inset + 10 * pressure, length / 2) : inset;
+        const float position = length * knob.travel.value;
+        const float at = std::clamp(position, clearance, length - clearance);
+        const float fill = std::clamp(position, inset, length - inset);
+        const auto segment = [&](float from, float to) {
+            return vertical ? Rect{center - 3, from, 6, to - from}
+                            : Rect{from, center - 3, to - from, 6};
         };
-        line(inset, length - inset, p.brush(colors.track));
-        line(vertical ? at : inset, vertical ? length - inset : at, p.accent());
+        const auto track = segment(inset, length - inset);
+        p.fill(track, 3, p.brush(contrast ? colors.window : colors.track));
+        if (contrast) { p.outline(track, 3, p.brush(s.disabled ? t.disabled : colors.text)); }
+        p.fill(vertical ? segment(fill, length - inset) : segment(inset, fill), 3, p.accent());
         const float x = vertical ? center : at, y = vertical ? at : center;
         if (face) { face->active = pressure > 0 || knob.press.target > 0; }
         const auto lens = knob.lens(x, y, false);
