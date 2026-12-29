@@ -14,7 +14,7 @@ include(FetchContent)
 
 FetchContent_Declare(ComposiaLiquidGlass
     GIT_REPOSITORY https://github.com/BehroozRezvani/Composia-LiquidGlass.git
-    GIT_TAG v0.1.2)
+    GIT_TAG v0.1.3)
 FetchContent_MakeAvailable(ComposiaLiquidGlass)
 
 target_link_libraries(my_app PRIVATE Composia::LiquidGlass)
@@ -46,7 +46,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
 FetchContent_Declare(ComposiaLiquidGlass
     GIT_REPOSITORY https://github.com/BehroozRezvani/Composia-LiquidGlass.git
-    GIT_TAG v0.1.2)
+    GIT_TAG v0.1.3)
 FetchContent_MakeAvailable(ComposiaLiquidGlass)
 
 add_executable(my_app WIN32 main.cpp ${COMPOSIA_MANIFEST})
@@ -125,8 +125,9 @@ Progress rings request at least 32 DIPs. To use a smaller ring, call
 Set custom text box sizes after applying the theme.
 
 For focus cues above opaque content, use a Composia SDK with
-`ScrollView::set_overlay_renderer`. With older SDKs, leave the edges
-clear when no scrollbar is visible.
+`ScrollView::set_overlay_renderer` and a second renderer in
+`List::set_row_renderer`. With older SDKs, leave the edges of rows clear
+and do the same for the viewport when no scrollbar is visible.
 
 ## Gallery
 

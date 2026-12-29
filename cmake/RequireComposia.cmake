@@ -15,7 +15,7 @@ function(liquidglass_require_api target header method)
         endif()
     endforeach()
     set(_liquidglass_error
-        "Composia Liquid Glass needs Composia 0.4 with ${method} (tested with 0f6d45e). Update your Composia target or installed SDK, or put the Liquid Glass overlay first."
+        "Composia Liquid Glass needs Composia 0.4 with ${method} (tested with 93e7dd8). Update your Composia target or installed SDK, or put the Liquid Glass overlay first."
         PARENT_SCOPE)
 endfunction()
 set(_liquidglass_error "")
