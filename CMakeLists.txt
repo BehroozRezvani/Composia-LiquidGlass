@@ -84,12 +84,20 @@ endif()
 
 if(COMPOSIA_LIQUIDGLASS_INSTALL)
     include(CMakePackageConfigHelpers)
+    include(cmake/SdkHeaders.cmake)
+    _liquidglass_sdk_headers(_liquidglass_headers)
+    if(NOT _liquidglass_headers)
+        message(FATAL_ERROR "Cannot locate Composia headers for the installed package.")
+    endif()
+    configure_file(cmake/ComposiaLiquidGlassConfig.cmake.in ComposiaLiquidGlassConfig.cmake @ONLY)
+
     set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/ComposiaLiquidGlass")
     install(TARGETS ComposiaLiquidGlass EXPORT ComposiaLiquidGlassTargets)
     install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/ComposiaLiquidGlass)
     install(EXPORT ComposiaLiquidGlassTargets NAMESPACE Composia:: DESTINATION ${package_dir})
     write_basic_package_version_file(ComposiaLiquidGlassConfigVersion.cmake COMPATIBILITY SameMinorVersion)
-    install(FILES cmake/RequireComposia.cmake cmake/ComposiaLiquidGlassConfig.cmake
+    install(FILES cmake/RequireComposia.cmake cmake/SdkHeaders.cmake
+        "${CMAKE_CURRENT_BINARY_DIR}/ComposiaLiquidGlassConfig.cmake"
         "${CMAKE_CURRENT_BINARY_DIR}/ComposiaLiquidGlassConfigVersion.cmake" DESTINATION ${package_dir})
 endif()
