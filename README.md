@@ -124,6 +124,9 @@ Progress rings request at least 32 DIPs. To use a smaller ring, call
 `set_label_measure({})` on the control after applying the theme.
 Set custom text box sizes after applying the theme.
 
+Context menus measure labels and shortcuts when opened. With an SDK
+that predates `ContextMenu::set_measure`, size menus in the app.
+
 For focus cues above opaque content, use a Composia SDK with
 `ScrollView::set_overlay_renderer` and a second renderer in
 `List::set_row_renderer`. With older SDKs, leave the edges of rows clear
