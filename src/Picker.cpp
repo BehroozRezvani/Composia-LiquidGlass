@@ -29,9 +29,23 @@ void arrow(const Paint& p, float x, float y, float turn, Brush ink) {
 
 void Theme::apply(controls::Picker& picker) const {
     picker.set_tokens(tokens_);
-    auto value = Label::attach(picker, tokens_.fontSize, 56, 44);
+    const bool menu = picker.popup().role() == controls::ListRole::menu;
+    auto value = menu ? Label::attach(picker, tokens_.fontSize, 56, 44)
+                      : std::make_shared<Label>(DWRITE_FONT_WEIGHT_MEDIUM);
+    if (!menu) {
+        // The name is visible only while the selection is empty. Keep the
+        // subscription for exactly as long as this measurement is installed.
+        auto changed = std::make_shared<Connection>(picker.on_selection([&picker](auto) {
+            picker.invalidate_measure();
+        }));
+        picker.set_label_measure([&picker, changed, value, font = tokens_.fontSize](std::wstring_view text) {
+            const float placeholder = picker.selected() ? 0.f : value->measure(text, font).width + 56;
+            return layout::Size{std::max(112 * font / 14, placeholder),
+                                std::max(44.f, std::ceil(font * 20 / 14) + 16)};
+        });
+    }
     auto lens = backdrop_ ? backdrop_->attach(picker) : nullptr;
-    picker.set_renderer([lens, &picker, glass = backdrop_, colors = colors_, contrast = contrast_, value,
+    picker.set_renderer([lens, &picker, menu, glass = backdrop_, colors = colors_, contrast = contrast_, value,
                          motion = Motion{animations_}, angle = Transition{}]
         (ScopedSurfaceDraw& draw, const controls::Control& c, State s, const StyleTokens& t) mutable {
         const auto r = bounds(c);
@@ -45,7 +59,7 @@ void Theme::apply(controls::Picker& picker) const {
             p.outline(face, radius, contrast ? p.text(hot) : p.brush(t.border));
         }
         p.layer(face, radius, t.foreground);
-        const auto text = picker.popup().role() != controls::ListRole::menu && picker.selected()
+        const auto text = !menu && picker.selected()
             ? picker.selected_text() : c.name();
         value->paint(draw, text, t.fontSize, {18, 0, r.width - 54, r.height}, p.text(hot));
         auto frame = motion.frame();
