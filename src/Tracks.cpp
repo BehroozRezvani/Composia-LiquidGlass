@@ -53,12 +53,13 @@ void draw_switch(controls::Toggle& control, const Theme& theme, std::shared_ptr<
             motion.request([&control] { control.invalidate(); });
         }
         const float pos = std::clamp(knob.travel.value, 0.f, 1.f);
+        const bool on = pos > .5f;
         const float x = left + Knob::inset + travel * knob.travel.value;
         const Rect track{left + 9, y - 10, 48, 20};
         p.fill(track, 10, p.brush(contrast ? t.background : colors.track));
         if (!s.disabled) {
             if (contrast) {
-                if (s.checked) { p.fill(track, 10, p.accent()); }
+                if (on) { p.fill(track, 10, p.accent()); }
             } else {
                 p.fill(track, 10, p.brush(0x30d158, pos));
             }
@@ -67,9 +68,9 @@ void draw_switch(controls::Toggle& control, const Theme& theme, std::shared_ptr<
         if (face && !s.disabled && knob.press.value <= 0) {
             p.fill({x - 12.15f, y - 7.65f, 24.3f, 15.3f}, 7.65f, p.brush(0xffffff));
         } else if (!face || s.disabled || !glass->draw(face->tile, draw, knob.lens(x, y, true))) {
-            p.outline(track, 10, p.text(), 1);
-            p.fill({x - 11, y - 9, 22, 18}, 9, contrast ? p.text(s.checked) : p.brush(0xffffff));
-            p.outline({x - 11, y - 9, 22, 18}, 9, p.brush(t.border));
+            p.outline(track, 10, contrast || s.disabled ? p.text() : p.brush(t.border), 1);
+            p.fill({x - 11, y - 9, 22, 18}, 9, contrast ? p.text(on) : p.brush(0xffffff));
+            p.outline({x - 11, y - 9, 22, 18}, 9, p.brush(s.disabled ? t.disabled : t.border));
         }
         if (!switchOnly) {
             const auto ink = contrast && !s.disabled ? p.brush(colors.text) : p.text();

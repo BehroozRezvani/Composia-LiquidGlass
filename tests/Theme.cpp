@@ -203,6 +203,29 @@ void disabled_button(Application& app) {
     require(pixel(app, tree, 4, 24) == edge, "A disabled button expanded under the pointer");
 }
 
+void switch_contrast(Application& app) {
+    const Appearance hc{.highContrast = true, .colors = {.buttonFace = 0x202020, .buttonText = 0xffffff,
+        .highlight = 0x006080, .highlightText = 0xffff00, .grayText = 0x707070}};
+    auto toggle = std::make_shared<ui::Toggle>(L"Night");
+    Theme{hc}.apply(*toggle, liquidglass::ToggleStyle::switchOnly);
+    ElementTree tree(toggle);
+    tree.set_viewport({66, 44});
+    tree.pointer({PointerEvent::Kind::down, {22, 22}, PointerEvent::Button::left});
+    tree.pointer({PointerEvent::Kind::move, {44, 22}, PointerEvent::Button::left});
+    require(!toggle->checked() && pixel(app, tree, 20, 22) == hc.colors.highlight &&
+            pixel(app, tree, 44, 22) == hc.colors.highlightText, "The switch colors lagged behind the drag");
+    tree.key({VK_ESCAPE, true});
+    tree.pointer({PointerEvent::Kind::up, {44, 22}, PointerEvent::Button::left});
+    require(!toggle->checked() && pixel(app, tree, 44, 22) == hc.colors.buttonFace,
+            "Cancelling the drag left the track highlighted");
+    toggle->set_enabled(false);
+    require(pixel(app, tree, 22, 13) == hc.colors.grayText, "Disabled switch kept a bright outline");
+    toggle->set_enabled(true);
+    const Theme opaque{Appearance{}, liquidglass::Material::opaque};
+    opaque.apply(*toggle, liquidglass::ToggleStyle::switchOnly);
+    require(pixel(app, tree, 40, 12) == opaque.tokens().border, "Opaque switch lost its track edge");
+}
+
 void variants(Application& app) {
     const Theme look{Appearance{.animations = false}};
     auto button = std::make_shared<ui::Button>(L"", [] {});
@@ -905,6 +928,7 @@ int main(int argc, char** argv) try {
         transparent_labels(app);
         slider_rim(app);
         disabled_button(app);
+        switch_contrast(app);
         variants(app);
         keyboard_focus(app);
         scrollbars(app);
