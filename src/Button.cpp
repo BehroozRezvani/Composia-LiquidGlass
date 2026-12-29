@@ -17,8 +17,9 @@ void Theme::apply(controls::Button& button, ButtonStyle style) const {
         const Paint p{draw, t, s, colors, contrast};
         const auto r = bounds(c);
         auto frame = motion.frame();
-        const float hot = hover.to(frame, s.hovered ? 1.f : 0.f);
-        bool pressing = pressure.to(s.pressed ? 1.f : 0.f, frame.now, frame.enabled);
+        if (s.disabled) { frame.enabled = false; }
+        const float hot = hover.to(frame, s.hovered && !s.disabled ? 1.f : 0.f);
+        bool pressing = pressure.to(s.pressed && !s.disabled ? 1.f : 0.f, frame.now, frame.enabled);
         if (std::abs(pressure.value - pressure.target) < .01f && std::abs(pressure.velocity) < .15f) {
             pressure.value = pressure.target;
             pressure.velocity = 0;

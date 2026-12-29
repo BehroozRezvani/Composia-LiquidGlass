@@ -191,6 +191,18 @@ void slider_rim(Application& app) {
     require(pixel(app, tree, 22, 13) == 0xffffff, "The slider edge covered the fully pressed lens");
 }
 
+void disabled_button(Application& app) {
+    auto button = std::make_shared<ui::Button>(L"Save", [] {});
+    button->set_enabled(false);
+    Theme{Appearance{.animations = false}, liquidglass::Material::opaque}.apply(*button);
+    ElementTree tree(button);
+    tree.set_viewport({160, 48});
+    tree.set_background(0x203040);
+    const auto edge = pixel(app, tree, 4, 24);
+    tree.pointer({PointerEvent::Kind::move, {80, 24}});
+    require(pixel(app, tree, 4, 24) == edge, "A disabled button expanded under the pointer");
+}
+
 void variants(Application& app) {
     const Theme look{Appearance{.animations = false}};
     auto button = std::make_shared<ui::Button>(L"", [] {});
@@ -892,6 +904,7 @@ int main(int argc, char** argv) try {
         tiles(app);
         transparent_labels(app);
         slider_rim(app);
+        disabled_button(app);
         variants(app);
         keyboard_focus(app);
         scrollbars(app);
